@@ -12,6 +12,19 @@
 
 ---
 
+## v0.6.2（2026-12-07）監控技能改名成 `start`
+
+### 1. `/ai-office:ai-office-start` 名稱重複
+- **問題**：選單上顯示 `/ai-office:ai-office-start`，「ai-office」出現兩次。
+- **怎麼發現**：使用者要求改成 `start`。
+- **原因**：外掛名稱會自動加在技能名稱前面。
+- **修法**：技能改名成 `start`，選單上顯示 `/ai-office:start`。
+- **改了哪些檔案**：`scripts/build_plugin.py`、`scripts/test_office.py`、`README.md`、`.claude/hooks/office_open.py`、`plugins/ai-office/`（重新產生）
+- **怎麼確認修好**：流程測試全部通過，外掛資料夾裡只剩 `skills/start/` 和 `skills/boss/`。
+- **還要注意**：Claude App 要更新外掛才會看到新名稱。
+
+---
+
 ## v0.6.1（2026-12-07）監控技能改名成 `/ai-office-start`
 
 ### 1. 技能名稱要打成 `/ai-office:ai-office`，太長

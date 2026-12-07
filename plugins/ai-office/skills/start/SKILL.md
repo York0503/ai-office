@@ -1,6 +1,6 @@
 ---
-name: ai-office-start
-description: 打開 AI 辦公室的監控畫面，讓使用者在另一個視窗即時看到這個對話和其他對話裡所有 agent 在做什麼（包含第三方外掛和內建的 agent）。使用者說「打開監控」「叫出監控畫面」「我要看 agent」或輸入 /ai-office-start 時使用。第一次用、還沒設定時，帶使用者完成設定。
+name: start
+description: 打開 AI 辦公室的監控畫面，讓使用者在另一個視窗即時看到這個對話和其他對話裡所有 agent 在做什麼（包含第三方外掛和內建的 agent）。使用者說「打開監控」「叫出監控畫面」「我要看 agent」或輸入 /ai-office:start、/start 時使用。第一次用、還沒設定時，帶使用者完成設定。
 ---
 
 # 打開 AI 辦公室監控畫面
