@@ -9,6 +9,7 @@ import os
 import pathlib
 import re
 import subprocess
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -59,6 +60,33 @@ def load():
             val = raw
         cfg.setdefault(path[0], {})[path[1]] = val
     return cfg
+
+
+# ---------------- 外掛模式 ----------------
+# 用 Claude 外掛（plugin）安裝時，agent 名稱會多一個外掛前綴，例如 "ai-office:cto"。
+PLUGIN_PREFIX = "ai-office:"
+
+
+def role_slug(name):
+    """把外掛的 agent 名稱（ai-office:cto）換回組織表用的名稱（cto）。"""
+    if isinstance(name, str) and name.startswith(PLUGIN_PREFIX):
+        return name[len(PLUGIN_PREFIX):]
+    return name
+
+
+def plugin_shadowed(script):
+    """外掛的 hook 帶 --plugin 參數。如果目前的專案自己就有這支 hook（例如在工作專案裡），
+    讓專案的那一份跑就好，外掛這份跳過，免得事件送兩次、派工算兩次。"""
+    if "--plugin" not in sys.argv:
+        return False
+    proj = os.environ.get("CLAUDE_PROJECT_DIR")
+    if not proj:
+        return False
+    own = pathlib.Path(proj) / ".claude" / "hooks" / pathlib.Path(script).name
+    try:
+        return own.exists() and own.resolve() != pathlib.Path(script).resolve()
+    except OSError:
+        return False
 
 
 # ---------------- 組織表與系統訊息 ----------------

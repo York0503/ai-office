@@ -1,5 +1,6 @@
 name: 同步工具更新 / Sync tool
 # 只在私人的工作專案跑：從上游的公開工具專案拉最新的員工設定、hooks、監控程式，開成 PR 讓你看過再合併。
+# 有設定 repository variable OFFICE_PUBLISH_REPO 的專案是工具的來源（見「發佈工具到公開專案」），這個流程會略過，免得把舊版拉回來。
 # 上游預設是 config/office.example.json 的 sync.upstream_repo；也可以設 repository variable OFFICE_UPSTREAM_REPO。
 
 on:
@@ -13,7 +14,7 @@ permissions:
 
 jobs:
   sync:
-    if: github.event.repository.private == true
+    if: github.event.repository.private == true && vars.OFFICE_PUBLISH_REPO == ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

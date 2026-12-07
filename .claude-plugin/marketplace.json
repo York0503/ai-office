@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "york-ai-office",
+  "description": "AI 辦公室：45 個角色組成的軟體公司（Claude subagents），附派工階層守門和即時監控畫面。",
+  "owner": {
+    "name": "York0503"
+  },
+  "plugins": [
+    {
+      "name": "ai-office",
+      "source": "./plugins/ai-office",
+      "description": "專案經理、7 個部門主管、5 個組長、31 個員工的 subagents，附派工階層守門和監控 hooks。"
+    }
+  ]
+}
