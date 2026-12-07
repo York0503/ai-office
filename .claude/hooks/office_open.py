@@ -15,7 +15,10 @@ import argparse
 import json
 import os
 import pathlib
+import shutil
+import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 import webbrowser
@@ -66,26 +69,86 @@ def setup(url):
     return True
 
 
-def check(cfg):
-    """回傳 (代碼, 說明)。送一包空的事件，只驗證網址和密碼，不會在畫面上多出假的對話。"""
-    mon = cfg.get("monitor", {})
-    url = (mon.get("ingest_url") or "").strip()
-    token = (mon.get("ingest_token") or "").strip()
+USER_AGENT = "ai-office-hook/1.0"
+
+
+def _explain(status, body, proxy_error=""):
+    if status == 200:
+        return "OK", ""
+    if status == 401:
+        return "REJECTED", "後台拒絕了密碼：INGEST_TOKEN 跟部署時設定的不一樣。"
+    if status == 403 and proxy_error:
+        return "UNREACHABLE", f"連線被雲端環境的網路設定擋下（{proxy_error}）：要在環境的網路設定放行監控網址。"
+    if status == 403:
+        return "UNREACHABLE", "監控後台回 HTTP 403" + (f"：{body[:120]}" if body else "") + "。"
+    return "UNREACHABLE", f"監控後台回 HTTP {status}"
+
+
+def _check_with_curl(url, token):
+    """跟 hooks 送事件一樣用 curl，確保檢查結果跟實際送事件的路徑一致。
+    密碼放在暫存檔用 -H @檔案 傳，不出現在指令列上。"""
+    hdr = None
+    try:
+        fd, hdr = tempfile.mkstemp(prefix="ai-office-h-")
+        with os.fdopen(fd, "w") as f:
+            f.write("Content-Type: application/json\n")
+            if token:
+                f.write(f"Authorization: Bearer {token}\n")
+        r = subprocess.run(["curl", "-sS", "-m", "10", "-A", USER_AGENT, "-X", "POST", "-H", f"@{hdr}",
+                            "--data-binary", '{"events":[]}', "-D", "-", "-w", "\n%{http_code}", url],
+                           capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        if hdr:
+            try:
+                os.unlink(hdr)
+            except OSError:
+                pass
+    out = r.stdout.rsplit("\n", 1)
+    if len(out) != 2 or not out[1].strip().isdigit() or out[1].strip() == "000":
+        err = (r.stderr or "").strip().splitlines()
+        return "UNREACHABLE", "連不上監控後台" + (f"（{err[-1][:120]}）" if err else "") + "：檢查網址和網路。"
+    status = int(out[1].strip())
+    head_body = out[0]
+    proxy_error = ""
+    for line in head_body.splitlines():
+        if line.lower().startswith("x-proxy-error:"):
+            proxy_error = line.split(":", 1)[1].strip()
+    body = head_body.split("\r\n\r\n")[-1].strip()
+    return _explain(status, body, proxy_error)
+
+
+def _check_with_urllib(url, token):
+    # 一定要自己設 User-Agent：Cloudflare 會擋 Python 預設的 "Python-urllib"，回 403
     req = urllib.request.Request(url, data=b'{"events":[]}', method="POST",
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", "User-Agent": USER_AGENT})
     if token:
         req.add_header("Authorization", "Bearer " + token)
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
-            return ("OK", "") if r.status == 200 else ("UNREACHABLE", f"後台回 HTTP {r.status}")
+            return _explain(r.status, "")
     except urllib.error.HTTPError as e:
-        if e.code == 401:
-            return "REJECTED", "後台拒絕了密碼：INGEST_TOKEN 跟部署時設定的不一樣。"
-        if e.code == 403:
-            return "UNREACHABLE", "連線被擋（HTTP 403）：如果是在雲端環境，網路設定要放行監控網址。"
-        return "UNREACHABLE", f"後台回 HTTP {e.code}"
+        try:
+            body = e.read().decode("utf-8", "replace").strip()
+        except Exception:
+            body = ""
+        return _explain(e.code, body, e.headers.get("X-Proxy-Error", "") if e.headers else "")
     except Exception as e:
         return "UNREACHABLE", f"連不上監控後台（{type(e).__name__}）：檢查網址和網路。"
+
+
+def check(cfg):
+    """回傳 (代碼, 說明)。送一包空的事件，只驗證網址和密碼，不會在畫面上多出假的對話。
+    設定可以來自環境變數 OFFICE_INGEST_URL / OFFICE_INGEST_TOKEN（雲端環境）或 ~/.claude/ai-office.json。"""
+    mon = cfg.get("monitor", {})
+    url = (mon.get("ingest_url") or "").strip()
+    token = (mon.get("ingest_token") or "").strip()
+    if shutil.which("curl"):
+        res = _check_with_curl(url, token)
+        if res:
+            return res
+    return _check_with_urllib(url, token)
 
 
 def main():
@@ -126,7 +189,7 @@ def main():
     if opened:
         print("已用瀏覽器打開監控畫面。")
     else:
-        print("瀏覽器沒有自動打開（雲端環境或沒有瀏覽器），請自己打開上面的網址。")
+        print("這裡沒有瀏覽器可以自動打開（雲端環境），請在你自己的電腦或手機瀏覽器打開上面的網址，第一次輸入觀看密碼（VIEW_TOKEN）。")
     return 0
 
 

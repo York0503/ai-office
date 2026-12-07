@@ -12,6 +12,19 @@
 
 ---
 
+## v0.6.3（2026-12-07）`/ai-office:start` 誤報連不上（HTTP 403）
+
+### 1. 後台明明連得上，`/ai-office:start` 卻說被擋
+- **問題**：在雲端環境 ai-office-work 裡，用 curl 手動送事件會回 200，但 `/ai-office:start` 回 `UNREACHABLE`（HTTP 403），還說是網路設定沒放行。
+- **怎麼發現**：使用者在新的雲端對話裡比對：環境變數有設、curl 測試成功，只有檢查腳本失敗。
+- **原因**：`office_open.py` 用 Python 的 urllib 檢查，送出的 User-Agent 是預設的 `Python-urllib`，Cloudflare 會直接擋這種請求、回 403。hooks 送事件用的是 curl，不受影響。403 的說明又寫死成「網路設定要放行」，把人帶錯方向。
+- **修法**：檢查改成跟 hooks 一樣用 curl（密碼放暫存檔用 `-H @檔案` 傳，不出現在指令列）；沒有 curl 才用 urllib，並帶自己的 User-Agent。只有回應裡有 `X-Proxy-Error`（雲端環境的網路設定擋下）才說是網路設定，其他 403 照實顯示後台的回應。雲端沒有瀏覽器時，明講請使用者在自己的電腦或手機打開網址。另外後台忽略沒有事件名稱的資料（例如手動測試送的 `{}`），不會在畫面上多一個「unknown」對話。
+- **改了哪些檔案**：`.claude/hooks/office_open.py`、`office/src/index.js`、`scripts/test_office.py`、`scripts/build_plugin.py`、`plugins/ai-office/`（重新產生）
+- **怎麼確認修好**：測試裡加一個模擬 Cloudflare 的伺服器，遇到 `Python-urllib` 就回 403。舊版腳本對它跑，輸出跟使用者看到的一字不差；新版有 curl、沒有 curl 都回 `OK`。也測了只有雲端環境變數（沒有個人設定檔）算已設定、網路設定擋下時說明正確。74 項全部通過。
+- **還要注意**：hooks 本來就是用 curl 送，只設環境變數就會送事件，這次沒有改。
+
+---
+
 ## v0.6.2（2026-12-07）監控技能改名成 `start`
 
 ### 1. `/ai-office:ai-office-start` 名稱重複
