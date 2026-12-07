@@ -22,7 +22,7 @@
 - 老闆的工作規則在 `CLAUDE.md`；每個角色的性格、職責、權限在 `.claude/agents/*.md`。
 - **階層由 hook 強制**：老闆只派專案經理和部門主管，主管和組長只能派自己的部屬，派錯人會被 `dispatch_guard.py` 擋下。
 - **只能看、不能改檔案的 8 個角色**：需求分析師、使用者研究員、市場研究員、AI 研究員、資安工程師、審查員、紅隊、查核員。其他角色（包括測試工程師，他要寫測試檔）都可以改檔案。
-- 最深是「老闆 → 技術長 → 組長 → 工程師」，也就是主對話底下三層，剛好是 Claude Code 預設的巢狀上限（可以用 `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` 調整）。
+- 最深是「老闆 → 技術長 → 組長 → 工程師」，也就是主對話底下三層，`.claude/settings.json` 用 `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=3` 明確打開三層。外掛帶不了這個設定，只裝外掛的專案要在自己的 settings.json 加上同一行。
 
 ## 工具專案和工作專案分開
 
@@ -34,7 +34,7 @@
 3. 工具有更新時，到私人專案的 **Actions → 同步工具更新 → Run workflow**，它會開一個 PR 讓你看過再合併。員工設定請在工具專案這邊改。
 
 **反過來，在工作專案裡改工具（選用）：** 如果你習慣在私人工作專案裡邊用邊補功能，可以讓工作專案當工具的來源，main 一更新就自動發佈到公開專案：
-1. 建一個 fine-grained token，Repository access 只選公開的工具專案，權限 **Contents** 和 **Pull requests** 都設 Read and write。
+1. 建一個 fine-grained token，Repository access 只選公開的工具專案，權限 **Contents**、**Pull requests**、**Workflows** 都設 Read and write。少了 Workflows，只要這次有改到 `.github/workflows/` 裡的檔案，GitHub 就會拒絕推送。
 2. 在私人工作專案的 Settings → Secrets and variables → Actions：Secrets 加 `OFFICE_PUBLISH_TOKEN`（貼上 token），Variables 加 `OFFICE_PUBLISH_REPO`（例如 `York0503/ai-office`）。要推到 `dev` 以外的分支，再加 `OFFICE_PUBLISH_BRANCH`。
 3. 之後工作專案 main 每次更新，「發佈工具到公開專案」會只挑 `guard.tool_paths` 裡、git 有追蹤的檔案推到公開專案的 `dev`，並開 PR 到 `main`。工作成果、`config/office.json`、`.env` 不會帶過去；發現像金鑰的字串就整個停下來，不推。
 4. 設了 `OFFICE_PUBLISH_REPO` 之後，「同步工具更新」會自動略過，免得把公開專案的舊版拉回來。
@@ -74,7 +74,7 @@ plugins/ai-office/                外掛本體（由 scripts/build_plugin.py 產
 config/office.example.json       設定範本（會上傳）
 config/office.json               你的真實設定（不會上傳）
 office/                          監控後台（Cloudflare Worker）和畫面
-scripts/                         金鑰檢查、檔案範圍檢查、同步和發佈工具
+scripts/                         金鑰檢查、檔案範圍檢查、同步和發佈工具、流程測試（test_office.py）
 .githooks/pre-commit             commit 前的金鑰檢查
 .github/workflows/               部署、公開專案守門、同步工具、發佈工具
 ```
@@ -123,6 +123,10 @@ scripts/                         金鑰檢查、檔案範圍檢查、同步和�
 - **網頁上的惡意指令**：查資料的員工可能讀到藏了指令的網頁。負責研究和檢查的 8 個角色只能看、不能改；但工程師和組長也能上網，而且可以改檔案，所以要靠守門 hook 和品保把關，風險不是零。
 - **守門的限制**：守門 hook 只攔得住 Claude；守門 Action 是事後提醒。真正的保證是：工作只在私人專案裡做。
 - **免費額度**：監控畫面有動時每 1.5 秒更新、沒動時放慢到 6 秒、看不到時停止，避免用掉 Cloudflare 免費方案的請求數。
+
+## 流程測試
+
+改了 hooks、agents、組織表或腳本之後，執行 `python3 scripts/test_office.py`。只用 Python 標準庫，約 10 秒跑完；「外掛檢查」Action 每次推送也會跑。它會檢查組織表、角色設定檔和 CLAUDE.md 對得起來，並實際餵 JSON 給每支 hook，確認派工階層、每輪上限、金鑰遮罩、公開專案守門和同步發佈都照設計運作。
 
 ## 修改紀錄
 

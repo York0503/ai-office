@@ -12,6 +12,32 @@
 
 ---
 
+## v0.5.2（2026-12-07）發佈到公開專案被 GitHub 拒絕
+
+### 1. 改到 workflow 檔案時，發佈推不上去
+- **問題**：v0.5.1 合併後，「發佈工具到公開專案」在推送那一步失敗。
+- **怎麼發現**：合併 PR 4 後看 Action 紀錄：`refusing to allow a Personal Access Token to create or update workflow .github/workflows/plugin-check.yml without workflow scope`。
+- **原因**：v0.5.1 改了 `.github/workflows/plugin-check.yml`。GitHub 規定 token 要有 Workflows 權限才能推 `.github/workflows/` 的變更，說明文件只叫人開 Contents 和 Pull requests。
+- **修法**：README 和 workflow 註解的 token 權限加上 Workflows；推送失敗而且是這個原因時，Action 直接說要去開 Workflows 權限。
+- **改了哪些檔案**：`README.md`、`.github/workflows/publish-tool.yml`、`CHANGELOG.md`
+- **怎麼確認修好**：token 加上 Workflows 權限後重跑發佈流程，推送成功，公開專案出現 PR。
+- **還要注意**：token 權限要由使用者到 GitHub 設定頁改，程式改不了。
+
+---
+
+## v0.5.1（2026-12-07）加上流程測試
+
+### 1. 流程沒有自動測試，改壞了不會知道
+- **問題**：派工守門、監控 hook、公開專案守門、金鑰檢查、同步和發佈都沒有測試。之前的確認都是手動在暫存資料夾裡跑一次，之後有人改 hooks、agents 或組織表，壞了不會有人發現。
+- **怎麼發現**：使用者要求檢查整個流程並跑一次測試。
+- **原因**：專案一開始沒有測試套件。
+- **修法**：新增 `scripts/test_office.py`（59 項，只用 Python 標準庫）。組織表、45 個角色、角色設定檔的工具權限和「你的部屬／你的組員」段落、CLAUDE.md 的主管表要三邊一致；每支 hook 和腳本都當黑盒子跑，專案和外掛兩份 hooks 都測：每一條合法的派工都放行、越級和跨部門擋下、外掛前綴、每輪上限和歸零、金鑰遮罩、敏感檔案不送內容、思考摘要、公開專案守門、`sync_tool.py` 兩個方向。「外掛檢查」Action 每次推送都會跑。
+- **改了哪些檔案**：`scripts/test_office.py`（新）、`.github/workflows/plugin-check.yml`、`README.md`、`.claude/settings.json`
+- **怎麼確認修好**：59 項全部通過，約 9 秒。故意把 `dispatch_guard.py` 的階層檢查關掉再跑一次，7 項失敗，證明測試抓得到壞掉。另外在雲端對話裡實測，老闆直接派 `ai-office:api-engineer` 會被外掛的守門 hook 擋下，訊息跟測試預期的一樣。
+- **還要注意**：在 Claude App 的專案對話（project thread）裡，subagent 拿不到 Agent 工具，連 `general-purpose` 也沒有，所以主管派不出組長和員工；這是執行環境的限制，不是 agents 設定錯。官方文件寫預設可以往下三層，可能跟遠端開關有關，先在 `.claude/settings.json` 加上 `"env": {"CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "3"}`，明確要求往下三層（老闆 → 主管 → 組長 → 員工）。這個設定要在新開的對話才會生效，有沒有用要開新的雲端對話實測；外掛沒辦法帶這個設定，只裝外掛的專案要自己加。
+
+---
+
 ## v0.5（2026-12-07）工作專案 main 更新後自動發佈到公開工具專案
 
 ### 1. 在工作專案補的功能，要手動搬回公開專案

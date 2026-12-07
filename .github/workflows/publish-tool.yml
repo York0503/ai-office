@@ -3,7 +3,7 @@ name: 發佈工具到公開專案 / Publish tool
 # main 有更新時：只挑工具檔案（config/office.example.json 的 guard.tool_paths，且只取 git 追蹤的檔案），
 # 檢查範圍和金鑰，推到公開專案的 dev 分支（OFFICE_PUBLISH_BRANCH 可改），再開 PR 到公開專案的 main。
 # 工作成果、config/office.json、.env 這類不在工具範圍的檔案一律不會帶過去；發現像金鑰的字串就整個停下來，不推。
-# 需要 secret OFFICE_PUBLISH_TOKEN：只授權公開專案的 fine-grained token，權限 Contents 和 Pull requests 都是 Read and write。
+# 需要 secret OFFICE_PUBLISH_TOKEN：只授權公開專案的 fine-grained token，權限 Contents、Pull requests、Workflows 都是 Read and write（改到 .github/workflows/ 時需要 Workflows）。
 
 on:
   push:
@@ -69,7 +69,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -q -m "同步工具更新（工作專案 ${GITHUB_SHA::7}）"
-          git push origin "$BRANCH"
+          if ! git push origin "$BRANCH" 2>"$RUNNER_TEMP/push.err"; then
+            cat "$RUNNER_TEMP/push.err"
+            if grep -q "workflow" "$RUNNER_TEMP/push.err"; then
+              echo "::error::OFFICE_PUBLISH_TOKEN 少了 Workflows 權限，不能推 .github/workflows/ 的變更。到 GitHub 的 token 設定把 Workflows 設成 Read and write，再重跑這個流程。"
+            fi
+            exit 1
+          fi
           BASE=$(gh api "repos/$PUBLIC_REPO" --jq .default_branch)
           if [ "$BRANCH" = "$BASE" ]; then exit 0; fi
           OPEN=$(gh pr list --repo "$PUBLIC_REPO" --head "$BRANCH" --base "$BASE" --state open --json number --jq length)

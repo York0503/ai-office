@@ -1,5 +1,5 @@
 name: 外掛檢查 / Plugin check
-# plugins/ai-office 是 scripts/build_plugin.py 從專案檔案產生的；改了 agents、hooks 或 CLAUDE.md 卻忘了重新產生時，這裡會失敗。
+# 跑流程測試（scripts/test_office.py）；plugins/ai-office 是 scripts/build_plugin.py 從專案檔案產生的；改了 agents、hooks 或 CLAUDE.md 卻忘了重新產生時，這裡會失敗。
 
 on:
   push:
@@ -15,3 +15,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: 外掛資料夾跟來源一致
         run: python3 scripts/build_plugin.py --check
+      - name: 流程測試（派工守門、監控事件、公開專案守門、金鑰檢查、同步發佈）
+        run: python3 scripts/test_office.py -v
