@@ -365,6 +365,25 @@ class PluginOfficeHook(OfficeHook):
     args = ("--plugin",)
 
 
+class PickyCloudflare(http.server.BaseHTTPRequestHandler):
+    """模擬 Cloudflare：Python 預設的 User-Agent 會被擋 403；路徑 /proxy 模擬雲端環境的網路設定擋下。"""
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path.startswith("/proxy"):
+            self.send_response(403)
+            self.send_header("X-Proxy-Error", "connect_rejected")
+            self.end_headers()
+            return
+        ok = "Python-urllib" not in (self.headers.get("User-Agent") or "")
+        self.send_response(200 if ok else 403)
+        self.end_headers()
+        self.wfile.write(b'{"ok":true,"n":0}' if ok else b"error code: 1010")
+
+    def log_message(self, *a):
+        pass
+
+
 class OfficeOpen(OfficeHook):
     """office_open.py（/ai-office 技能）：檢查設定和連線、寫個人設定檔，密碼不印出來。"""
 
@@ -401,6 +420,31 @@ class OfficeOpen(OfficeHook):
         self.cfg.write_text(json.dumps({"monitor": {"ingest_url": "http://127.0.0.1:9/ingest", "ingest_token": "x"}}))
         r = self.open_()
         self.assertEqual(r.stdout.splitlines()[0], "UNREACHABLE")
+
+    def test_cloud_env_vars_alone_are_enough(self):
+        # 雲端環境沒有 ~/.claude/ai-office.json，只有 OFFICE_INGEST_URL / OFFICE_INGEST_TOKEN
+        r = self.open_(env={"OFFICE_INGEST_URL": self.url, "OFFICE_INGEST_TOKEN": INGEST})
+        self.assertEqual(r.stdout.splitlines()[0], "OK", r.stdout + r.stderr)
+
+    def _picky(self):
+        srv = http.server.HTTPServer(("127.0.0.1", 0), PickyCloudflare)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_port}"
+
+    def test_not_blocked_like_python_default_user_agent(self):
+        # 以前用 urllib 預設 User-Agent，Cloudflare 回 403，被誤判成網路沒放行
+        base = self._picky()
+        for path in (os.environ.get("PATH", ""), "/nonexistent"):  # 有 curl 和沒有 curl 兩種
+            r = self.open_(env={"OFFICE_INGEST_URL": base + "/ingest", "OFFICE_INGEST_TOKEN": INGEST, "PATH": path})
+            self.assertEqual(r.stdout.splitlines()[0], "OK", r.stdout + r.stderr)
+
+    def test_proxy_block_is_explained(self):
+        base = self._picky()
+        r = self.open_(env={"OFFICE_INGEST_URL": base + "/proxy/ingest", "OFFICE_INGEST_TOKEN": INGEST})
+        lines = r.stdout.splitlines()
+        self.assertEqual(lines[0], "UNREACHABLE")
+        self.assertIn("網路設定", lines[1])
 
     def test_setup_needs_token_from_env(self):
         r = self.open_(("--setup", "--url", "https://example.workers.dev"))

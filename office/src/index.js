@@ -117,6 +117,7 @@ export class Office extends DurableObject {
     let n = 0;
     for (const e of events) {
       if (!e || typeof e !== "object") continue;
+      if (!e.hook_event_name) continue; // 手動測試送的空物件 {} 之類，不要在畫面上變成一個「unknown」對話
       const session = String(e.session_id || "unknown").slice(0, 120);
       const ts = Number(e.ts) || Date.now();
       const ev = String(e.hook_event_name || "").slice(0, 40);
