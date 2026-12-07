@@ -12,6 +12,19 @@
 
 ---
 
+## v0.6.1（2026-12-07）監控技能改名成 `/ai-office-start`
+
+### 1. 技能名稱要打成 `/ai-office:ai-office`，太長
+- **問題**：v0.6.0 的監控技能在選單裡顯示成 `/ai-office:ai-office`。
+- **怎麼發現**：使用者裝好後覺得太複雜，要求改成 `/ai-office-start`。
+- **原因**：外掛的技能名稱前面一定會加上外掛名稱。
+- **修法**：技能改名成 `ai-office-start`，直接輸入 `/ai-office-start` 就能用（選單上會顯示 `/ai-office:ai-office-start`）。
+- **改了哪些檔案**：`scripts/build_plugin.py`、`scripts/test_office.py`、`README.md`、`.claude/hooks/office_open.py`、`plugins/ai-office/`（重新產生）
+- **怎麼確認修好**：流程測試全部通過，外掛資料夾裡只剩 `skills/ai-office-start/` 和 `skills/boss/`。
+- **還要注意**：Claude App 要更新外掛才會看到新名稱。
+
+---
+
 ## v0.6.0（2026-12-07）在另一個視窗看所有 agent
 
 ### 1. 裝外掛的人，監控畫面完全收不到事件

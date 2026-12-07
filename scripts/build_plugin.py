@@ -22,7 +22,7 @@ import filecmp
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "plugins" / "ai-office"
 NAME = "ai-office"
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 HOOK_SCRIPTS = ("office_hook.py", "dispatch_guard.py", "office_config.py", "office_open.py")
 
 MANIFEST = {
@@ -60,8 +60,8 @@ description: 用 AI 辦公室的方式接下工作：你當「老闆」，判斷
 """
 
 MONITOR_SKILL = """---
-name: ai-office
-description: 打開 AI 辦公室的監控畫面，讓使用者在另一個視窗即時看到這個對話和其他對話裡所有 agent 在做什麼（包含第三方外掛和內建的 agent）。使用者說「打開監控」「叫出監控畫面」「我要看 agent」或輸入 /ai-office 時使用。第一次用、還沒設定時，帶使用者完成設定。
+name: ai-office-start
+description: 打開 AI 辦公室的監控畫面，讓使用者在另一個視窗即時看到這個對話和其他對話裡所有 agent 在做什麼（包含第三方外掛和內建的 agent）。使用者說「打開監控」「叫出監控畫面」「我要看 agent」或輸入 /ai-office-start 時使用。第一次用、還沒設定時，帶使用者完成設定。
 ---
 
 # 打開 AI 辦公室監控畫面
@@ -145,8 +145,8 @@ def build(dest):
     (dest / "agents").mkdir()
     for f in sorted((ROOT / ".claude" / "agents").glob("*.md")):
         shutil.copy2(f, dest / "agents" / f.name)
-    (dest / "skills" / "ai-office").mkdir(parents=True)
-    (dest / "skills" / "ai-office" / "SKILL.md").write_text(MONITOR_SKILL, encoding="utf-8")
+    (dest / "skills" / "ai-office-start").mkdir(parents=True)
+    (dest / "skills" / "ai-office-start" / "SKILL.md").write_text(MONITOR_SKILL, encoding="utf-8")
     (dest / "skills" / "boss" / "references").mkdir(parents=True)
     (dest / "skills" / "boss" / "SKILL.md").write_text(SKILL, encoding="utf-8")
     shutil.copy2(ROOT / "CLAUDE.md", dest / "skills" / "boss" / "references" / "office-rules.md")
