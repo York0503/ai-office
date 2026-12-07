@@ -7,7 +7,7 @@
 
 外掛裡的檔案全部從專案本身複製過來，不要直接改 plugins/ai-office/ 裡的東西：
   .claude/agents/*.md                 → agents/
-  .claude/hooks/{office_hook,dispatch_guard,office_config}.py → scripts/hooks/
+  .claude/hooks/{office_hook,dispatch_guard,office_config,office_open}.py → scripts/hooks/
   CLAUDE.md                           → skills/boss/references/office-rules.md
   config/office.example.json、office/src/roster.json、LICENSE → 同樣路徑（hooks 要讀）
 Claude App 只接受自成一包的外掛：要有 .claude-plugin/plugin.json，元件放在標準位置，不能指到外掛資料夾外面。
@@ -22,8 +22,8 @@ import filecmp
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "plugins" / "ai-office"
 NAME = "ai-office"
-VERSION = "0.4.1"
-HOOK_SCRIPTS = ("office_hook.py", "dispatch_guard.py", "office_config.py")
+VERSION = "0.6.0"
+HOOK_SCRIPTS = ("office_hook.py", "dispatch_guard.py", "office_config.py", "office_open.py")
 
 MANIFEST = {
     "name": NAME,
@@ -59,19 +59,51 @@ description: 用 AI 辦公室的方式接下工作：你當「老闆」，判斷
 主管和組長往下派人時也一樣加 `ai-office:` 前綴。階層和每輪派工上限由外掛的 hook 照常檢查。
 """
 
+MONITOR_SKILL = """---
+name: ai-office
+description: 打開 AI 辦公室的監控畫面，讓使用者在另一個視窗即時看到這個對話和其他對話裡所有 agent 在做什麼（包含第三方外掛和內建的 agent）。使用者說「打開監控」「叫出監控畫面」「我要看 agent」或輸入 /ai-office 時使用。第一次用、還沒設定時，帶使用者完成設定。
+---
+
+# 打開 AI 辦公室監控畫面
+
+執行（Windows 上沒有 `python3` 就改用 `python`）：
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/office_open.py"
+```
+
+照輸出的結果做：
+
+- **`OK`**：監控後台連得上，腳本已經試著用瀏覽器打開監控畫面。告訴使用者：畫面停在「總覽」就能一次看到所有對話；之後在這個對話交代任何事、用任何技能或外掛，agent 都會出現在畫面上（不在組織表裡的會標成「外包」）。如果腳本說瀏覽器沒打開，就把它印出的網址給使用者，第一次打開要輸入觀看密碼（VIEW_TOKEN）。
+- **`NOT_CONFIGURED`**：還沒設定。用按鈕問使用者要不要現在設定。要的話，請使用者提供監控網址（`https://ai-office.子網域.workers.dev`）、INGEST_TOKEN 和 VIEW_TOKEN，再執行
+  `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/office_open.py" --setup --url 網址`，
+  兩個密碼不要放在指令參數裡，改用環境變數 `OFFICE_SETUP_INGEST`、`OFFICE_SETUP_VIEW` 傳進去。腳本會寫好 `~/.claude/ai-office.json`（只在使用者自己電腦上）並測試連線。不要把密碼印出來或寫進任何專案檔案。
+- **`UNREACHABLE`** 或 **`REJECTED`**：照腳本印出的原因告訴使用者。`REJECTED` 通常是 INGEST_TOKEN 不對；`UNREACHABLE` 可能是沒網路，或是在雲端環境裡、網路設定沒放行監控網址。
+
+限制要老實說：一般 Chat 分頁沒有 hooks，看不到；Code 分頁、Claude Code 和 Cowork 才看得到。外掛剛裝好時，hooks 要在**新開的對話**才會載入；設定檔每次都會重新讀，寫好之後馬上生效。
+"""
+
 README = """# AI Office 外掛
 
 這個資料夾是由 `scripts/build_plugin.py` 產生的，請不要直接修改；改專案裡的來源檔案後重新執行那支腳本。
 
 AI 辦公室是一間由 Claude subagents 組成的軟體公司：專案經理、7 個部門主管、5 個組長和 31 個員工，每個角色都有自己的性格和職責。安裝後用 `/ai-office:boss` 讓 Claude 當老闆，判斷規模、分派部門、最後交付成果。
 
-外掛的 hooks 會強制派工階層（主管只能派自己的部屬）和每輪派工上限。如果設定了環境變數 `OFFICE_INGEST_URL` 和 `OFFICE_INGEST_TOKEN`，hooks 也會把每個動作送到你自己的 Cloudflare 監控後台，送出前會遮罩看起來像金鑰的字串；沒設定就不會送出任何資料。
+外掛的 hooks 會強制派工階層（主管只能派自己的部屬）和每輪派工上限。如果在自己電腦建立 `~/.claude/ai-office.json` 填上監控網址和密碼（或設定環境變數 `OFFICE_INGEST_URL`、`OFFICE_INGEST_TOKEN`），hooks 也會把每個動作送到你自己的 Cloudflare 監控後台，送出前會遮罩看起來像金鑰的字串；沒設定就不會送出任何資料。
+
+`~/.claude/ai-office.json` 的內容：
+
+```json
+{"monitor": {"ingest_url": "https://ai-office.你的子網域.workers.dev/ingest", "ingest_token": "<你的 INGEST_TOKEN>"}}
+```
+
+設定好之後，在另一個瀏覽器視窗打開監控畫面的「總覽」，就能一次看到所有對話裡哪些 agent 在做什麼，不用一個一個點開。
 
 Agents 和 hooks 在 Cowork 和 Claude Code 裡會載入；一般聊天只會用到 skill。
 
 ## English
 
-AI Office is a software company made of Claude subagents: a project manager, 7 department heads, 5 team leads and 31 staff, each with its own role and personality. Run `/ai-office:boss` and Claude acts as the boss: it sizes up your request, dispatches the right departments and delivers the result. Hooks enforce the chain of command and a per-round dispatch cap. If you set `OFFICE_INGEST_URL` and `OFFICE_INGEST_TOKEN`, the hooks also send each action, with key-like strings masked, to your own Cloudflare dashboard; otherwise nothing is sent. Agent prompts are in Traditional Chinese.
+AI Office is a software company made of Claude subagents: a project manager, 7 department heads, 5 team leads and 31 staff, each with its own role and personality. Run `/ai-office:boss` and Claude acts as the boss: it sizes up your request, dispatches the right departments and delivers the result. Hooks enforce the chain of command and a per-round dispatch cap. If you create `~/.claude/ai-office.json` with your monitor URL and token (or set `OFFICE_INGEST_URL` and `OFFICE_INGEST_TOKEN`), the hooks also send each action, with key-like strings masked, to your own Cloudflare dashboard; otherwise nothing is sent. Agent prompts are in Traditional Chinese.
 
 Install in Claude Code:
 
@@ -85,8 +117,10 @@ In the Claude app, add the marketplace `York0503/ai-office-work` under Customize
 
 def hooks_json():
     def cmd(script, **extra):
+        # Windows 上常常只有 python、沒有 python3（或 python3 只是微軟商店的空殼），先試 python3 再退回 python
+        path = f'"${{CLAUDE_PLUGIN_ROOT}}/scripts/hooks/{script}" --plugin'
         d = {"type": "command",
-             "command": f'python3 "${{CLAUDE_PLUGIN_ROOT}}/scripts/hooks/{script}" --plugin'}
+             "command": f"if python3 -V >/dev/null 2>&1; then python3 {path}; else python {path}; fi"}
         d.update(extra)
         return d
     office = {"hooks": [cmd("office_hook.py", **{"async": True})]}
@@ -111,6 +145,8 @@ def build(dest):
     (dest / "agents").mkdir()
     for f in sorted((ROOT / ".claude" / "agents").glob("*.md")):
         shutil.copy2(f, dest / "agents" / f.name)
+    (dest / "skills" / "ai-office").mkdir(parents=True)
+    (dest / "skills" / "ai-office" / "SKILL.md").write_text(MONITOR_SKILL, encoding="utf-8")
     (dest / "skills" / "boss" / "references").mkdir(parents=True)
     (dest / "skills" / "boss" / "SKILL.md").write_text(SKILL, encoding="utf-8")
     shutil.copy2(ROOT / "CLAUDE.md", dest / "skills" / "boss" / "references" / "office-rules.md")

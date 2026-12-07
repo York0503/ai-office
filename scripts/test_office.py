@@ -34,7 +34,9 @@ READ_ONLY = {"requirements-analyst", "user-researcher", "market-researcher", "ai
 FAKE_KEY = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
 INGEST = "tok-for-" + "tests-123456"
 CLEAN_ENV = {k: v for k, v in os.environ.items()
-             if not k.startswith(("OFFICE_", "CLAUDE_PROJECT_DIR", "CLAUDE_PLUGIN_ROOT"))}
+             if not k.startswith(("OFFICE_", "CLAUDE_PROJECT_DIR", "CLAUDE_PLUGIN_ROOT", "CLAUDE_CODE_ENTRYPOINT"))}
+# 不要讀到跑測試的人自己的 ~/.claude/ai-office.json，免得測試資料送到真的監控後台
+CLEAN_ENV["OFFICE_CONFIG"] = os.devnull
 
 
 def run(script, payload=None, args=(), env=None, cwd=None):
@@ -288,6 +290,35 @@ class OfficeHook(unittest.TestCase):
         self.assertEqual(body["events"][0]["hook_event_name"], "SubagentStart")
         self.assertEqual(body["events"][0]["agent_type"], "cto")
 
+    def test_personal_config_file_is_read(self):
+        # 外掛讀不到專案的 config/office.json，改讀 ~/.claude/ai-office.json（可用 OFFICE_CONFIG 指定）
+        with tempfile.TemporaryDirectory() as d:
+            cfg = pathlib.Path(d) / "ai-office.json"
+            cfg.write_text(json.dumps({"monitor": {"ingest_url": self.url, "ingest_token": INGEST}}))
+            Collector.got = []
+            r = run(self.hooks / "office_hook.py", {"hook_event_name": "Stop", "session_id": "s1"},
+                    self.args, {"OFFICE_CONFIG": str(cfg)})
+            self.assertEqual(r.returncode, 0)
+            self.assertEqual(len(Collector.got), 1)
+            self.assertEqual(Collector.got[0][0], "Bearer " + INGEST)
+
+    def test_personal_config_in_home_folder(self):
+        with tempfile.TemporaryDirectory() as home:
+            (pathlib.Path(home) / ".claude").mkdir()
+            (pathlib.Path(home) / ".claude" / "ai-office.json").write_text(
+                json.dumps({"monitor": {"ingest_url": self.url, "ingest_token": INGEST}}))
+            Collector.got = []
+            env = {"HOME": home, "OFFICE_CONFIG": ""}
+            run(self.hooks / "office_hook.py", {"hook_event_name": "Stop", "session_id": "s1"}, self.args, env)
+            self.assertEqual(len(Collector.got), 1)
+
+    def test_event_says_where_it_came_from(self):
+        Collector.got = []
+        env = {"OFFICE_INGEST_URL": self.url, "OFFICE_INGEST_TOKEN": INGEST, "CLAUDE_CODE_ENTRYPOINT": "claude-desktop"}
+        run(self.hooks / "office_hook.py", {"hook_event_name": "Stop", "session_id": "s1"}, self.args, env)
+        ev = Collector.got[0][1]["events"][0]
+        self.assertEqual((ev["source"], ev["client"]), ("claude", "claude-desktop"))
+
     def test_nothing_sent_without_url(self):
         self.assertEqual(self.send({"hook_event_name": "Stop", "session_id": "s1"}, url=False), [])
 
@@ -332,6 +363,55 @@ class OfficeHook(unittest.TestCase):
 class PluginOfficeHook(OfficeHook):
     hooks = PLUGIN_HOOKS
     args = ("--plugin",)
+
+
+class OfficeOpen(OfficeHook):
+    """office_open.py（/ai-office 技能）：檢查設定和連線、寫個人設定檔，密碼不印出來。"""
+
+    def open_(self, args=(), env=None):
+        e = {"OFFICE_CONFIG": str(self.cfg)}
+        e.update(env or {})
+        return run(PLUGIN_HOOKS / "office_open.py", None, ("--no-open", *args), e)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = pathlib.Path(self.tmp.name) / "sub" / "ai-office.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_not_configured(self):
+        r = self.open_()
+        self.assertEqual(r.stdout.splitlines()[0], "NOT_CONFIGURED")
+
+    def test_setup_writes_personal_config_and_checks(self):
+        Collector.got = []
+        base = self.url[: -len("/ingest")]
+        r = self.open_(("--setup", "--url", base + "/"), {"OFFICE_SETUP_INGEST": INGEST, "OFFICE_SETUP_VIEW": "view-" + "pass-123456"})
+        self.assertEqual(r.stdout.splitlines()[0], "OK", r.stdout + r.stderr)
+        saved = json.loads(self.cfg.read_text(encoding="utf-8"))["monitor"]
+        self.assertEqual((saved["ingest_url"], saved["ingest_token"]), (self.url, INGEST))
+        self.assertNotIn(INGEST, r.stdout)
+        self.assertNotIn("pass-123456", r.stdout)
+        # 只送一包空的事件驗證密碼，不會在畫面上多一個假對話
+        self.assertEqual(Collector.got, [("Bearer " + INGEST, {"events": []})])
+
+    def test_unreachable(self):
+        self.cfg.parent.mkdir(parents=True)
+        self.cfg.write_text(json.dumps({"monitor": {"ingest_url": "http://127.0.0.1:9/ingest", "ingest_token": "x"}}))
+        r = self.open_()
+        self.assertEqual(r.stdout.splitlines()[0], "UNREACHABLE")
+
+    def test_setup_needs_token_from_env(self):
+        r = self.open_(("--setup", "--url", "https://example.workers.dev"))
+        self.assertEqual(r.stdout.splitlines()[0], "SETUP_ERROR")
+        self.assertFalse(self.cfg.exists())
+
+    # 繼承來的 OfficeHook 測試不用在這裡重跑
+    test_sends_event_with_token = test_nothing_sent_without_url = test_secrets_are_masked = None
+    test_sensitive_file_content_is_dropped = test_plugin_prefix_is_stripped = test_huge_event_is_trimmed = None
+    test_thinking_summaries_are_read_from_transcript = test_personal_config_file_is_read = None
+    test_personal_config_in_home_folder = test_event_says_where_it_came_from = None
 
 
 # ---------------------------------------------------------------- 公開專案守門
@@ -532,6 +612,26 @@ class Plugin(unittest.TestCase):
         self.assertTrue((ROOT / entry["source"] / ".claude-plugin" / "plugin.json").is_file())
         self.assertEqual(len(list((PLUGIN / "agents").glob("*.md"))), 44)
         self.assertTrue((PLUGIN / "skills" / "boss" / "SKILL.md").is_file())
+        self.assertTrue((PLUGIN / "skills" / "ai-office" / "SKILL.md").is_file())
+
+    def test_plugin_hook_command_runs_in_a_shell(self):
+        # 外掛的指令會先試 python3、沒有再用 python（Windows），用 shell 實際跑一次，確認擋人的結束碼有傳回來
+        plugin = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        cmd = plugin["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        self.assertIn("dispatch_guard.py", cmd)
+        payload = {"hook_event_name": "PreToolUse", "session_id": f"s-{uuid.uuid4().hex}", "tool_name": "Agent",
+                   "tool_input": {"subagent_type": "ai-office:api-engineer"}}
+        r = subprocess.run(["bash", "-c", cmd], input=json.dumps(payload), capture_output=True, text=True,
+                           env=dict(CLEAN_ENV, CLAUDE_PLUGIN_ROOT=str(PLUGIN)), timeout=60)
+        self.assertIn(r.returncode, (0, 2))
+        self.assertIn("deny", r.stdout + r.stderr)
+
+    def test_hooks_do_not_need_fcntl(self):
+        # Windows 沒有 fcntl：hooks 不能在最上面直接 import 它
+        for name in ("office_hook.py", "dispatch_guard.py", "office_config.py", "office_open.py"):
+            text = (PLUGIN_HOOKS / name).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"(?m)^import fcntl", name)
+            self.assertNotIn('"/tmp/', text, name)
 
 
 if __name__ == "__main__":

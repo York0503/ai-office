@@ -3,6 +3,7 @@
 // GET  /              監控畫面（需要 VIEW_TOKEN：第一次用 /?k=<VIEW_TOKEN> 打開，之後記在 cookie）
 // GET  /api/sessions  最近的對話列表
 // GET  /api/events    某個對話的事件（?session=&since=）
+// GET  /api/overview  總覽：最近有動的每個對話，各附最近的精簡事件（畫面自己算出誰在做什麼）
 import { DurableObject } from "cloudflare:workers";
 import DASHBOARD from "./dashboard.html";
 import ROSTER from "./roster.json";
@@ -80,6 +81,10 @@ export default {
 
     if (!authed) return json({ error: "unauthorized" }, 401);
     if (url.pathname === "/api/sessions") return json(await office(env).sessions());
+    if (url.pathname === "/api/overview") {
+      const hours = Math.min(Math.max(Number(url.searchParams.get("hours") || 24) || 24, 1), 336);
+      return json(await office(env).overview(hours));
+    }
     if (url.pathname === "/api/events") {
       const session = url.searchParams.get("session") || "";
       const since = Number(url.searchParams.get("since") || 0) || 0;
@@ -143,6 +148,37 @@ export class Office extends DurableObject {
 
   sessions() {
     return this.sql.exec("SELECT session, first_ts, last_ts, n, title, ended FROM sessions ORDER BY last_ts DESC LIMIT 40").toArray();
+  }
+
+  // 總覽用：最近 N 小時有動的對話（最多 24 個），每個附最近 300 筆精簡事件。
+  // 只取畫面需要的欄位，不送完整內容，省流量；思考和診斷事件不算在內。
+  overview(hours) {
+    const cutoff = Date.now() - hours * 3600000;
+    const list = this.sql
+      .exec("SELECT session, first_ts, last_ts, n, title, ended FROM sessions WHERE last_ts > ? ORDER BY last_ts DESC LIMIT 24", cutoff)
+      .toArray();
+    for (const s of list) {
+      s.events = this.sql
+        .exec(`SELECT id, ts, event AS hook_event_name, agent_id,
+            json_extract(body, '$.agent_type') AS agent_type,
+            json_extract(body, '$.tool_name') AS tool_name,
+            json_extract(body, '$.tool_input.subagent_type') AS subagent_type,
+            substr(json_extract(body, '$.tool_input.description'), 1, 160) AS description,
+            substr(COALESCE(json_extract(body, '$.tool_input.command'), json_extract(body, '$.tool_input.file_path'),
+              json_extract(body, '$.tool_input.notebook_path'), json_extract(body, '$.tool_input.query'),
+              json_extract(body, '$.tool_input.url'), json_extract(body, '$.tool_input.pattern'),
+              json_extract(body, '$.tool_input.skill')), 1, 200) AS arg,
+            substr(json_extract(body, '$.prompt'), 1, 400) AS prompt,
+            substr(json_extract(body, '$.message'), 1, 200) AS message,
+            json_extract(body, '$.cwd') AS cwd,
+            json_extract(body, '$.client') AS client,
+            json_extract(body, '$.remote') AS remote,
+            json_extract(body, '$.source') AS source
+          FROM events WHERE session = ? AND event NOT IN ('Thinking', 'Diag') ORDER BY id DESC LIMIT 300`, s.session)
+        .toArray()
+        .reverse();
+    }
+    return list;
   }
 
   events(session, since, limit) {
