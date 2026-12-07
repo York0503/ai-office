@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """AI 辦公室共用設定與安全工具（hooks 和 scripts 都用這一份）。
 
-讀設定的順序：環境變數 → config/office.json（不上傳）→ config/office.example.json（範本）。
+讀設定的順序：環境變數 → ~/.claude/ai-office.json（個人設定，外掛也讀得到）
+→ config/office.json（不上傳）→ config/office.example.json（範本）。
 """
 import fnmatch
 import json
@@ -10,6 +11,8 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
+from contextlib import contextmanager
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -42,8 +45,25 @@ def _merge(base, extra):
     return out
 
 
+def user_config_path():
+    """個人設定檔：放在自己電腦的 ~/.claude/ai-office.json，不在任何專案裡，外掛裝在哪都讀得到。
+    可以用環境變數 OFFICE_CONFIG 指到別的位置。"""
+    custom = (os.environ.get("OFFICE_CONFIG") or "").strip()
+    if custom:
+        return pathlib.Path(custom).expanduser()
+    return pathlib.Path.home() / ".claude" / "ai-office.json"
+
+
+def _read_user_config():
+    try:
+        return json.loads(user_config_path().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
 def load():
     cfg = _merge(_read_json("config/office.example.json"), _read_json("config/office.json"))
+    cfg = _merge(cfg, _read_user_config())
     for name, (path, kind) in ENV_MAP.items():
         raw = os.environ.get(name)
         if raw is None or raw.strip() == "":
@@ -60,6 +80,58 @@ def load():
             val = raw
         cfg.setdefault(path[0], {})[path[1]] = val
     return cfg
+
+
+# ---------------- 跨平台：暫存檔和檔案鎖 ----------------
+# Windows 沒有 fcntl，也沒有 /tmp；以前直接 import fcntl，hooks 在 Windows 上一啟動就失敗。
+
+def temp_path(name):
+    return pathlib.Path(tempfile.gettempdir()) / name
+
+
+@contextmanager
+def file_lock(name, blocking=True):
+    """回傳 True 表示拿到鎖；blocking=False 時別人正在用就回傳 False。"""
+    f = open(temp_path(name), "a+")
+    got = False
+    try:
+        try:
+            import fcntl
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+                got = True
+            except OSError:
+                got = False
+        except ImportError:  # Windows
+            import msvcrt
+            import time as _t
+            for _ in range(200 if blocking else 1):
+                try:
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                    got = True
+                    break
+                except OSError:
+                    if blocking:
+                        _t.sleep(0.05)
+            if blocking and not got:
+                got = True  # 等太久就不鎖了，寧可計數不準，也不要卡住 Claude
+        yield got
+    finally:
+        try:
+            if got:
+                try:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_UN)
+                except ImportError:
+                    import msvcrt
+                    try:
+                        f.seek(0)
+                        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                    except OSError:
+                        pass
+        finally:
+            f.close()
 
 
 # ---------------- 外掛模式 ----------------

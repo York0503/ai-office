@@ -46,14 +46,19 @@
 這個專案也是一個 Claude 外掛市集（`.claude-plugin/marketplace.json`），外掛在 `plugins/ai-office/`，可以把 44 個角色和派工守門、監控 hooks 裝到任何專案裡用。
 
 1. Claude App：**Customize → Plugins → Add marketplace** 填 `York0503/ai-office-work`，再安裝 AI Office。Claude Code：`/plugin install ai-office --marketplace York0503/ai-office-work`。
-2. 用 `/ai-office:boss` 讓 Claude 當老闆接下工作。外掛裡的角色名稱會多一個前綴，例如 `ai-office:cto`；hook 會自動換回組織表的名稱，階層檢查和監控畫面照常運作。
+2. 輸入 `/ai-office` 打開監控畫面：第一次用會帶你填監控網址和兩個密碼，寫進你電腦上的 `~/.claude/ai-office.json`，之後每次都直接用瀏覽器打開「總覽」。
+3. 用 `/ai-office:boss` 讓 Claude 當老闆接下工作。外掛裡的角色名稱會多一個前綴，例如 `ai-office:cto`；hook 會自動換回組織表的名稱，階層檢查和監控畫面照常運作。
 
 **改了 agents、hooks 或 CLAUDE.md 之後**，執行 `python3 scripts/build_plugin.py` 重新產生 `plugins/ai-office/`，一起 commit。不要直接改 `plugins/ai-office/` 裡的檔案；忘了重新產生時「外掛檢查」Action 會失敗。
 
 和直接在專案裡用的差別：
 - `CLAUDE.md` 不會自動載入（外掛不能帶 CLAUDE.md），所以老闆的規則放在 `/ai-office:boss` 這個 skill 裡。
 - 外掛不帶 `session_setup.py`（commit 前金鑰檢查）和 `guard_push.py`（公開工具專案守門），這兩個只對這個專案本身有意義。
-- 外掛讀不到你的 `config/office.json`，監控要用環境變數 `OFFICE_INGEST_URL`、`OFFICE_INGEST_TOKEN` 設定。
+- 外掛讀不到專案的 `config/office.json`。監控改成讀你電腦上的個人設定檔 `~/.claude/ai-office.json`（Windows 是 `C:\Users\你的帳號\.claude\ai-office.json`），內容：
+  ```json
+  {"monitor": {"ingest_url": "https://ai-office.你的子網域.workers.dev/ingest", "ingest_token": "<你的 INGEST_TOKEN>"}}
+  ```
+  也可以照舊用環境變數 `OFFICE_INGEST_URL`、`OFFICE_INGEST_TOKEN`。這個檔案只在你自己電腦上，不會上傳。
 - Agents 和 hooks 只在 Cowork 和 Claude Code 載入，一般聊天只用得到 skill。
 - 在已經有 `.claude/hooks/` 的專案（例如這個工作專案）裡同時開著外掛時，外掛的 hooks 會自動讓位，事件不會送兩次。
 
@@ -81,7 +86,7 @@ scripts/                         金鑰檢查、檔案範圍檢查、同步和�
 
 ## 設定
 
-所有私人和可調整的設定都在 `config/`，說明見 [config/README.md](config/README.md)。讀取順序是**環境變數 → `config/office.json` → `config/office.example.json`**。雲端對話看不到 `config/office.json`，所以雲端要用的值放在 claude.ai/code 的雲端環境設定裡。
+所有私人和可調整的設定都在 `config/`，說明見 [config/README.md](config/README.md)。讀取順序是**環境變數 → `~/.claude/ai-office.json`（個人設定）→ `config/office.json` → `config/office.example.json`**。雲端對話看不到 `config/office.json`，所以雲端要用的值放在 claude.ai/code 的雲端環境設定裡。
 
 ### 第一次設定
 
@@ -100,7 +105,8 @@ scripts/                         金鑰檢查、檔案範圍檢查、同步和�
 
 1. 手機打開 Claude App → Code → 開新的雲端對話：環境（☁）選 **ai-office**，Repo 選你的**私人工作專案**，交代事情。
 2. 瀏覽器打開 `https://ai-office.你的子網域.workers.dev/?k=你的VIEW_TOKEN`（第一次之後會記住，可以加到主畫面）。右上角可以切換中文／English。
-3. 畫面有三頁：**辦公室**（照部門看誰在動）、**派工樹**（誰派了誰）、**紀錄**（每個動作，可搜尋）。點任何人可以看他接到的任務、動作、思考摘要和交回的成果。
+3. 畫面有四頁：**總覽**（最近 24 小時所有對話一次看：每個對話在做什麼、哪些 agent 在工作、哪個在等你回覆）、**辦公室**（照部門看誰在動）、**派工樹**（誰派了誰）、**紀錄**（每個動作，可搜尋）。在總覽點一個對話就會切到它的辦公室畫面；點任何人可以看他接到的任務、動作、思考摘要和交回的成果。
+4. **在 Claude 桌面版用**：裝好外掛、建好 `~/.claude/ai-office.json` 之後，在 Code 分頁（或 Cowork）照常交代事情，另開一個瀏覽器視窗停在「總覽」就能一邊看。不是只有 AI 辦公室的角色，其他外掛或內建的 agent（例如 Explore）也會出現，標成「外包」。一般 Chat 分頁沒有 hooks，看不到。
 
 ## 保護機制
 

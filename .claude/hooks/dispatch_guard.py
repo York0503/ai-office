@@ -8,7 +8,6 @@
 - 上限：使用者每交代一次算新的一輪，計數歸零；部屬交回結果這類系統訊息不算新的一輪。
   每派一個人算一人次，超過 limits.max_dispatch_per_round（OFFICE_MAX_DISPATCH）就擋下；0 = 不限。
 """
-import fcntl
 import hashlib
 import json
 import pathlib
@@ -64,9 +63,8 @@ def main():
     cfg = oc.load()
 
     key = hashlib.sha1(sid.encode()).hexdigest()[:16]
-    state_path = pathlib.Path(f"/tmp/ai-office-dispatch-{key}.json")
-    with open(f"/tmp/ai-office-dispatch-{key}.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    state_path = oc.temp_path(f"ai-office-dispatch-{key}.json")
+    with oc.file_lock(f"ai-office-dispatch-{key}.lock"):
         try:
             state = json.loads(state_path.read_text())
         except Exception:

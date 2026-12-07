@@ -10,10 +10,10 @@ All private and adjustable settings live here. **Only `office.example.json` and 
 cp config/office.example.json config/office.json   # 填你的真實設定 / fill in your real values
 ```
 
-程式讀設定的順序：**環境變數 → `config/office.json` → `config/office.example.json`**。
+程式讀設定的順序：**環境變數 → `~/.claude/ai-office.json`（個人設定，外掛也讀得到，可用 `OFFICE_CONFIG` 指定別的位置）→ `config/office.json` → `config/office.example.json`**。
 雲端對話是從 GitHub 複製專案，看不到 `office.json`，所以雲端要用的值請放在 claude.ai/code 雲端環境的設定裡。
 
-Lookup order: **environment variables → `config/office.json` → `config/office.example.json`**. Cloud sessions clone from GitHub and can't see `office.json`, so put cloud values in your cloud environment settings.
+Lookup order: **environment variables → `~/.claude/ai-office.json` (personal, also read by the plugin; override with `OFFICE_CONFIG`) → `config/office.json` → `config/office.example.json`**. Cloud sessions clone from GitHub and can't see `office.json`, so put cloud values in your cloud environment settings.
 
 ## 每個設定放哪裡 / Where each setting goes
 

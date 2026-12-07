@@ -12,6 +12,36 @@
 
 ---
 
+## v0.6.0（2026-12-07）在另一個視窗看所有 agent
+
+### 1. 裝外掛的人，監控畫面完全收不到事件
+- **問題**：在 Claude 桌面版用外掛時，監控畫面一直是空的。
+- **怎麼發現**：使用者想一邊在 Claude 交代事情、一邊在另一個視窗看 agent，檢查後發現事件從來沒送到。
+- **原因**：兩個原因疊在一起。(1) 外掛讀不到專案的 `config/office.json`，只能靠環境變數，沒設就什麼都不送。(2) 使用者用 Windows：hooks 一開頭就 `import fcntl`、寫 `/tmp`，Windows 沒有這兩個，hook 一啟動就失敗；外掛的指令也寫死 `python3`，Windows 常常只有 `python`。
+- **修法**：設定多讀一個個人設定檔 `~/.claude/ai-office.json`（可用 `OFFICE_CONFIG` 換位置），外掛裝在哪都讀得到。檔案鎖改成跨平台（Linux／Mac 用 fcntl、Windows 用 msvcrt），暫存檔放系統暫存資料夾。外掛的 hook 指令先試 `python3`，沒有再用 `python`。事件多帶 `source`、`client`，畫面可以看出從哪個 App 來，以後接其他家的 AI 也用同一欄。
+- **改了哪些檔案**：`.claude/hooks/office_config.py`、`.claude/hooks/office_hook.py`、`.claude/hooks/dispatch_guard.py`、`scripts/build_plugin.py`、`plugins/ai-office/`（重新產生）
+- **怎麼確認修好**：在本機跑 `wrangler dev`，用外掛的 hook 腳本搭配個人設定檔送出三個假對話，後台收到、畫面正確顯示。流程測試新增個人設定檔、事件來源、外掛指令在 shell 裡實際跑一次（擋人的結束碼有傳回來）、hooks 不能直接 import fcntl 等項目，71 項全部通過。
+- **還要注意**：沒有 Windows 電腦可以實測，msvcrt 的鎖是照文件寫的。一般 Chat 分頁沒有 hooks，看不到；雲端專案對話要在雲端環境放行監控網址、加上 Network secret 才送得出去。
+
+### 2. 只能一個對話一個對話看
+- **問題**：監控畫面一次只能選一個對話，同時開好幾個對話時還是要一個一個切。
+- **怎麼發現**：使用者說每次都要點開對話才看得到 agent，很不方便，希望有一個地方直接看。
+- **原因**：畫面原本是照「一個對話一輪工作」設計的。
+- **修法**：新增「總覽」頁（預設打開）：最近 24 小時每個對話一張卡片，寫著你交代的事、專案資料夾、從哪個 App 來、現在狀態（工作中／等你回覆／完成／沒動靜），以及哪些 agent 在做什麼。等你回覆的排最前面。點卡片切到那個對話的辦公室畫面。後台新增 `/api/overview`，只送畫面要的欄位。第三方外掛和內建的 agent 也會出現，標成「外包」。
+- **改了哪些檔案**：`office/src/index.js`、`office/src/dashboard.html`
+- **怎麼確認修好**：本機 `wrangler dev` 加 Playwright 截圖，總覽顯示三個對話（一個等你回覆、一個有技術長和 Explore 在工作、一個完成），點卡片切到辦公室畫面正常，瀏覽器主控台沒有錯誤；示範模式也正常。
+- **還要注意**：要等公開專案的發佈 PR 合併、自動部署之後，線上的畫面才會更新。
+
+### 3. 新增 `/ai-office` 技能：一鍵打開監控畫面
+- **問題**：每次要看監控都要自己找網址；第一次設定要手動改設定檔。
+- **怎麼發現**：使用者要求一個 `/ai-office` 技能，叫出監控畫面。
+- **修法**：外掛新增 `ai-office` 技能和 `office_open.py`：檢查設定、送一包空事件驗證網址和密碼（不會在畫面上多出假對話）、用瀏覽器打開監控畫面。還沒設定時帶使用者填網址和密碼，密碼用環境變數傳入、不印出來，寫進 `~/.claude/ai-office.json`。
+- **改了哪些檔案**：`.claude/hooks/office_open.py`（新）、`scripts/build_plugin.py`、`scripts/test_office.py`、`README.md`
+- **怎麼確認修好**：流程測試涵蓋尚未設定、設定後連線成功、連不上、缺密碼四種情況，也檢查輸出裡沒有密碼。
+- **還要注意**：外掛的技能在選單裡可能顯示成 `/ai-office:ai-office`。
+
+---
+
 ## v0.5.2（2026-12-07）發佈到公開專案被 GitHub 拒絕
 
 ### 1. 改到 workflow 檔案時，發佈推不上去

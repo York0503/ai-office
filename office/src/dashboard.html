@@ -147,11 +147,31 @@ svg.sprite { image-rendering: pixelated; display: block; }
 .timeline .th { color: #c9b8ff; font-style: italic; }
 .timeline .er { color: var(--bad); }
 
+/* overview: 所有對話一次看 */
+#view-overview { display: grid; gap: 12px; }
+.ov-sum { display: flex; gap: 6px; flex-wrap: wrap; }
+.ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; align-items: start; }
+.card { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 8px; padding: 10px 12px; display: grid; gap: 8px; cursor: pointer; text-align: left; width: 100%; }
+.card:hover { border-color: var(--c); }
+.card.quiet { opacity: .6; }
+.card-head { display: flex; gap: 8px; align-items: flex-start; }
+.card-head .tt { flex: 1; min-width: 0; }
+.card-head b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; }
+.card-head small { color: var(--muted); font-size: 12px; display: block; }
+.who { display: grid; gap: 4px; }
+.who-row { display: grid; grid-template-columns: 22px minmax(70px, auto) auto 1fr; gap: 8px; align-items: center; font-size: 12px; }
+.who-row .nm { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
+.who-row .ac { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.more { font-size: 12px; color: var(--muted); }
+.st.idle { background: rgba(157,176,184,.15); color: var(--muted); }
+.st.ended { background: rgba(157,176,184,.15); color: var(--muted); }
+
 @media (max-width: 520px) {
   #sessionSel { order: 3; flex-basis: 100%; max-width: none; }
   .live { margin-left: auto; }
   .tile { width: calc((100% - 18px) / 4); min-width: 74px; }
   .rooms { grid-template-columns: 1fr; }
+  .ov-grid { grid-template-columns: 1fr; }
   .ev summary { grid-template-columns: 54px 22px 1fr; gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -171,7 +191,8 @@ svg.sprite { image-rendering: pixelated; display: block; }
     <div class="row1">
       <div class="stats" id="stats"></div>
       <div class="tabs" role="tablist" style="margin-left:auto">
-        <button role="tab" id="tab-office" aria-selected="true" data-view="office" data-i18n="tabOffice"></button>
+        <button role="tab" id="tab-overview" aria-selected="true" data-view="overview" data-i18n="tabOverview"></button>
+        <button role="tab" id="tab-office" aria-selected="false" data-view="office" data-i18n="tabOffice"></button>
         <button role="tab" id="tab-tree" aria-selected="false" data-view="tree" data-i18n="tabTree"></button>
         <button role="tab" id="tab-log" aria-selected="false" data-view="log" data-i18n="tabLog"></button>
       </div>
@@ -182,7 +203,12 @@ svg.sprite { image-rendering: pixelated; display: block; }
 <main>
   <div class="notice" id="notice" hidden></div>
 
-  <section class="view" id="view-office">
+  <section class="view" id="view-overview">
+    <div class="ov-sum" id="ovSum"></div>
+    <div class="ov-grid" id="overview"></div>
+  </section>
+
+  <section class="view" id="view-office" hidden>
     <div class="roundbar">
       <div class="prompt" id="promptBox"><small data-i18n="promptLabel"></small><p id="promptTxt"></p></div>
       <div style="display:grid;gap:6px">
@@ -226,6 +252,11 @@ svg.sprite { image-rendering: pixelated; display: block; }
   // ---------- 語言 / language ----------
   const I18N = {
     zh: {
+      tabOverview: "總覽", ovSessions: "進行中的對話", ovWorking: "工作中的 agent", ovWaiting: "等你回覆",
+      ovEmpty: "<b>最近 24 小時沒有對話在動。</b>在 Claude App 的 Code 分頁或 Cowork 交代一件事，這裡就會出現。",
+      ovMore: n => `還有 ${n} 位已完成`, ovAgo: m => m < 1 ? "剛剛" : m < 60 ? `${m} 分鐘前` : `${Math.floor(m / 60)} 小時前`,
+      ovSt: { working: "工作中", waiting: "等你回覆", done: "完成", idle: "沒動靜", ended: "已結束", error: "出錯" },
+      mainChat: "主對話", clients: { "claude-desktop": "桌面版", cli: "終端機", remote: "雲端", "claude-vscode": "VS Code", "sdk-ts": "SDK", "sdk-py": "SDK" },
       tabOffice: "辦公室", tabTree: "派工樹", tabLog: "紀錄", promptLabel: "這一輪你交代的事", noPrompt: "還沒有收到任何指令。",
       onlyActive: "只看這輪有動的人", search: "搜尋紀錄（人名、檔名、指令…）",
       fAll: "全部", fDispatch: "派工", fTool: "動作", fThink: "思考", fReport: "回報", fError: "錯誤",
@@ -257,6 +288,11 @@ svg.sprite { image-rendering: pixelated; display: block; }
       tAgent: x => `派工給 ${x}：`, tAsk: "用按鈕問你問題", tTodo: "更新待辦清單", tFind: "找檔案：", tSkill: "使用技能：", tMcp: "使用工具：", tAny: "動作",
     },
     en: {
+      tabOverview: "Overview", ovSessions: "Active chats", ovWorking: "Agents working", ovWaiting: "Waiting for you",
+      ovEmpty: "<b>No chats active in the last 24 hours.</b> Give Claude a task in the Code tab or Cowork and it will show up here.",
+      ovMore: n => `${n} more done`, ovAgo: m => m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ago`,
+      ovSt: { working: "Working", waiting: "Waiting for you", done: "Done", idle: "Quiet", ended: "Ended", error: "Error" },
+      mainChat: "Main chat", clients: { "claude-desktop": "Desktop", cli: "Terminal", remote: "Cloud", "claude-vscode": "VS Code", "sdk-ts": "SDK", "sdk-py": "SDK" },
       tabOffice: "Office", tabTree: "Tree", tabLog: "Log", promptLabel: "Your request this round", noPrompt: "No request yet.",
       onlyActive: "Only show who's active", search: "Search the log (names, files, commands…)",
       fAll: "All", fDispatch: "Dispatch", fTool: "Actions", fThink: "Thinking", fReport: "Reports", fError: "Errors",
@@ -478,7 +514,7 @@ svg.sprite { image-rendering: pixelated; display: block; }
   function rebuild() { S = newState(); EVENTS.forEach(apply); }
 
   // ---------- 畫面 ----------
-  let selRound = null, view = "office", logFilter = "all", openKey = null;
+  let selRound = null, view = "overview", logFilter = "all", openKey = null;
   const roundShown = () => selRound == null ? S.rounds[S.rounds.length - 1] : S.rounds[selRound - 1];
   const lastTs = () => EVENTS.length ? EVENTS[EVENTS.length - 1].ts : 0;
 
@@ -596,7 +632,80 @@ svg.sprite { image-rendering: pixelated; display: block; }
   }
   function closeSheet() { openKey = null; $("#sheetRoot").innerHTML = ""; }
 
+  function showView(v) {
+    view = v;
+    document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.view === v)));
+    ["overview", "office", "tree", "log"].forEach(x => { $("#view-" + x).hidden = x !== v; });
+    $("#sessionSel").style.visibility = v === "overview" ? "hidden" : "";
+    $("#stats").style.visibility = v === "overview" ? "hidden" : "";
+    if (typeof notice === "function" && noticeKey) notice(noticeKey, noticeExtra);
+  }
+
+  // ---------- 總覽：每個對話各自算一次狀態 ----------
+  let OVERVIEW = [];
+  function expand(e) {
+    // 後台送來的是精簡事件，補回 apply() 認得的格式
+    const a = e.arg || "";
+    e.tool_input = { subagent_type: e.subagent_type, description: e.description || "", prompt: e.description || "",
+      command: a, file_path: a, notebook_path: a, query: a, url: a, pattern: a, skill: a };
+    if (e.agent_type) e.agent_type = String(e.agent_type).replace(/^ai-office:/, "");
+    if (e.subagent_type) e.tool_input.subagent_type = String(e.subagent_type).replace(/^ai-office:/, "");
+    return e;
+  }
+  function computeSession(evs) {
+    const keepE = EVENTS, keepS = S;
+    EVENTS = evs; S = newState();
+    try { evs.forEach(apply); return S; } finally { EVENTS = keepE; S = keepS; }
+  }
+  function summarize(sess) {
+    const st = computeSession(sess.events);
+    const last = sess.events.length ? sess.events[sess.events.length - 1] : null;
+    const lastTsS = sess.last_ts || (last && last.ts) || 0;
+    const r = st.rounds[st.rounds.length - 1];
+    const keys = r ? [...r.keys].filter(k => st.inst[k]) : [];
+    const xs = keys.map(k => st.inst[k]);
+    const quiet = Date.now() - lastTsS > 30 * 60000;
+    let status = "done";
+    if (sess.ended) status = "ended";
+    else if (xs.some(x => x.status === "waiting")) status = "waiting";
+    else if (xs.some(x => x.status === "working")) status = quiet ? "idle" : "working";
+    else if (xs.some(x => x.status === "error")) status = "error";
+    else if (quiet) status = "idle";
+    if (status === "ended" || status === "idle") xs.forEach(x => { if (x.status === "working") x.status = "idle"; });
+    let cwd = "", client = "", remote = false;
+    for (let i = sess.events.length - 1; i >= 0; i--) { const e = sess.events[i]; if (!cwd && e.cwd) cwd = e.cwd; if (!client && e.client) client = e.client; if (e.remote) remote = true; if (cwd && client) break; }
+    return { sess, st, xs, status, lastTsS, prompt: (r && r.prompt) || sess.title || "", cwd, client: remote ? "remote" : client };
+  }
+  const STATUS_COLOR = { working: "#ffb347", waiting: "#ffd166", done: "#7bd389", idle: "#9db0b8", ended: "#9db0b8", error: "#ff6b5b" };
+  const ORDER = { waiting: 0, working: 1, error: 2, done: 3, idle: 4, ended: 5 };
+  function whoRow(x) {
+    const name = x.key === "main" ? T.mainChat : roleName(x.type);
+    return `<div class="who-row">${sprite(x.key === "main" ? "boss" : x.type, 18)}<span class="nm">${esc(name)}</span><span class="st ${x.status}">${esc(T.st[x.status] || T.ovSt[x.status] || x.status)}</span><span class="ac">${esc(x.action || x.task || "")}</span></div>`;
+  }
+  function renderOverview() {
+    const cards = OVERVIEW.map(summarize).sort((a, b) => (ORDER[a.status] - ORDER[b.status]) || (b.lastTsS - a.lastTsS));
+    const active = cards.filter(c => c.status === "working" || c.status === "waiting");
+    const nWorking = cards.reduce((n, c) => n + c.xs.filter(x => x.status === "working" && x.key !== "main").length, 0);
+    const nWaiting = cards.filter(c => c.status === "waiting").length;
+    $("#ovSum").innerHTML = `<span class="stat">${T.ovSessions}<b>${active.length}</b></span><span class="stat">${T.ovWorking}<b>${nWorking}</b></span><span class="stat ${nWaiting ? "bad" : ""}">${T.ovWaiting}<b>${nWaiting}</b></span>`;
+    if (!cards.length) { $("#overview").innerHTML = `<p class="notice">${T.ovEmpty}</p>`; return; }
+    $("#overview").innerHTML = cards.map(c => {
+      const live = c.xs.filter(x => x.status !== "done");
+      const done = c.xs.filter(x => x.status === "done");
+      const rows = (live.length ? live : c.xs.slice(-3)).slice(0, 8);
+      const hidden = c.xs.length - rows.length;
+      const where = [c.cwd ? base(c.cwd) : "", T.clients[c.client] || c.client || ""].filter(Boolean).join("・");
+      const mins = Math.floor((Date.now() - c.lastTsS) / 60000);
+      return `<button class="card ${c.status === "idle" || c.status === "ended" ? "quiet" : ""}" style="--c:${STATUS_COLOR[c.status]}" data-session="${esc(c.sess.session)}">
+        <div class="card-head"><span class="tt"><b>${esc(short(c.prompt, 120) || c.sess.session.slice(0, 8))}</b><small>${esc(where)}${where ? "・" : ""}${esc(T.ovAgo(mins))}</small></span><span class="st ${c.status}">${esc(T.ovSt[c.status])}</span></div>
+        <div class="who">${rows.map(whoRow).join("")}</div>
+        ${hidden > 0 && done.length ? `<div class="more">${esc(T.ovMore(hidden))}</div>` : ""}
+      </button>`;
+    }).join("");
+  }
+
   function render() {
+    if (view === "overview") return renderOverview();
     renderStats();
     if (view === "office") renderOffice();
     if (view === "tree") renderTree();
@@ -610,17 +719,26 @@ svg.sprite { image-rendering: pixelated; display: block; }
 
   // ---------- 互動 ----------
   document.addEventListener("click", ev => {
-    const t = ev.target.closest("[data-view],.tile,.node,.chip,[data-close],#langBtn");
+    const t = ev.target.closest("[data-view],[data-session],.tile,.node,.chip,[data-close],#langBtn");
     if (!t) return;
     if (t.id === "langBtn") {
       LANG = LANG === "zh" ? "en" : "zh"; T = I18N[LANG]; store("office_lang", LANG);
       applyStatic(); refreshChrome(); rebuild(); render(); return;
     }
     if (t.dataset.close) return closeSheet();
+    if (t.dataset.session) {
+      if (!DEMO && t.dataset.session !== SESSION) {
+        SESSION = t.dataset.session; SINCE = 0; EVENTS = []; selRound = null; rebuild();
+        if (!SESSIONS.find(x => x.session === SESSION)) loadSessions().catch(() => {}); else fillSessions();
+        poll().catch(() => {});
+      }
+      showView("office"); return render();
+    }
     if (t.dataset.view) {
       view = t.dataset.view;
       document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", String(b === t)));
-      ["office", "tree", "log"].forEach(v => { $("#view-" + v).hidden = v !== view; });
+      showView(t.dataset.view);
+      if (view === "overview" && !DEMO) pollOverview().catch(() => {});
       return render();
     }
     if (t.classList.contains("tile")) return openSheet(t.dataset.type, null);
@@ -639,7 +757,7 @@ svg.sprite { image-rendering: pixelated; display: block; }
   // ---------- 資料來源 ----------
   let SESSIONS = [], SESSION = null, SINCE = 0, liveOn = false, liveKey = "connecting", noticeKey = "", noticeExtra = "";
   function setLive(on, key) { liveOn = on; liveKey = key; $("#live").classList.toggle("on", on); $("#liveTxt").textContent = T[key]; }
-  function notice(key, extra) { noticeKey = key || ""; noticeExtra = extra || ""; const n = $("#notice"); n.hidden = !key; n.innerHTML = key ? T[key] + esc(noticeExtra) : ""; }
+  function notice(key, extra) { noticeKey = key || ""; noticeExtra = extra || ""; const n = $("#notice"); n.hidden = !key || (key === "noEvents" && view === "overview"); n.innerHTML = key ? T[key] + esc(noticeExtra) : ""; }
   function refreshChrome() { setLive(liveOn, liveKey); notice(noticeKey, noticeExtra); if (DEMO) $("#sessionSel").innerHTML = `<option>${T.demoSession}</option>`; else fillSessions(); }
 
   async function api(path) {
@@ -670,13 +788,31 @@ svg.sprite { image-rendering: pixelated; display: block; }
   }
   $("#sessionSel").addEventListener("change", e => { SESSION = e.target.value; SINCE = 0; EVENTS = []; selRound = null; rebuild(); render(); poll().catch(() => {}); });
 
+  async function pollOverview() {
+    const list = await api("/api/overview?hours=24");
+    list.forEach(s => s.events.forEach(expand));
+    OVERVIEW = list;
+    const newest = list.reduce((m, s) => Math.max(m, s.last_ts || 0), 0);
+    const recent = Date.now() - newest < 120000;
+    setLive(recent, recent ? "live" : "stopped");
+    if (view === "overview") renderOverview();
+  }
+  let ovTimer = null;
+  function scheduleOverview() {
+    clearTimeout(ovTimer);
+    if (document.hidden) return;
+    const newest = OVERVIEW.reduce((m, s) => Math.max(m, s.last_ts || 0), 0);
+    const busy = Date.now() - newest < 60000;
+    ovTimer = setTimeout(() => (view === "overview" ? pollOverview() : Promise.resolve()).catch(() => setLive(false, "dropped")).finally(scheduleOverview), busy ? 2000 : 6000);
+  }
+
   // 有動才問得快、沒動就放慢、畫面看不到就停（省 Cloudflare 免費額度）
   let pollTimer = null, sessTimer = null;
   function schedulePoll() {
     clearTimeout(pollTimer);
     if (document.hidden) return;
     const busy = Date.now() - lastTs() < 60000;
-    pollTimer = setTimeout(() => poll().catch(() => setLive(false, "dropped")).finally(schedulePoll), busy ? 1500 : 6000);
+    pollTimer = setTimeout(() => (view === "overview" ? Promise.resolve() : poll()).catch(() => setLive(false, "dropped")).finally(schedulePoll), busy ? 1500 : 6000);
   }
   function scheduleSessions() {
     clearTimeout(sessTimer);
@@ -685,11 +821,11 @@ svg.sprite { image-rendering: pixelated; display: block; }
   }
   async function startLive() {
     rebuild(); render(); setLive(false, "connecting");
-    try { await loadSessions(); await poll(); } catch (e) { setLive(false, "noBackend"); notice("backendErr", e.message); }
-    schedulePoll(); scheduleSessions();
+    try { await loadSessions(); await pollOverview(); await poll(); } catch (e) { setLive(false, "noBackend"); notice("backendErr", e.message); }
+    schedulePoll(); scheduleSessions(); scheduleOverview();
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) { clearTimeout(pollTimer); clearTimeout(sessTimer); }
-      else { poll().catch(() => {}).finally(schedulePoll); scheduleSessions(); }
+      if (document.hidden) { clearTimeout(pollTimer); clearTimeout(sessTimer); clearTimeout(ovTimer); }
+      else { poll().catch(() => {}).finally(schedulePoll); scheduleSessions(); pollOverview().catch(() => {}).finally(scheduleOverview); }
     });
   }
 
@@ -775,6 +911,9 @@ svg.sprite { image-rendering: pixelated; display: block; }
 
   function startDemo() {
     setLive(true, "demo"); notice("demoNotice");
+    const demoOverview = () => { OVERVIEW = [{ session: "demo", title: T.demoSession, last_ts: lastTs(), ended: 0, events: EVENTS.map(e => Object.assign({ cwd: "/demo/vending", client: "claude-desktop" }, e)) }]; };
+    const baseRender = render;
+    render = function () { if (view === "overview") demoOverview(); baseRender(); };
     $("#sessionSel").innerHTML = `<option>${T.demoSession}</option>`;
     let script = demoScript(), i = Math.floor(script.length * 0.55), scriptLang = LANG;
     EVENTS = script.slice(0, i).map(e => Object.assign({}, e)); rebuild(); render();
@@ -794,6 +933,7 @@ svg.sprite { image-rendering: pixelated; display: block; }
   }
 
   applyStatic();
+  showView(view);
   if (DEMO) startDemo(); else startLive();
 })();
 </script>

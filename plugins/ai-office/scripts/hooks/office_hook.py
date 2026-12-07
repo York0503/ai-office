@@ -6,7 +6,6 @@
 - 送出前會遮罩看起來像金鑰、密碼、token 的字串；.env、金鑰檔這類檔案的內容完全不送。
 - 沒設定監控網址（monitor.ingest_url / OFFICE_INGEST_URL）就什麼都不送。
 """
-import fcntl
 import glob
 import hashlib
 import json
@@ -28,7 +27,7 @@ HIDDEN = "（敏感檔案，內容不送出）"
 def debug(msg):
     if os.environ.get("OFFICE_DEBUG"):
         try:
-            with open("/tmp/ai-office-debug.log", "a", encoding="utf-8") as f:
+            with open(oc.temp_path("ai-office-debug.log"), "a", encoding="utf-8") as f:
                 f.write(time.strftime("%H:%M:%S ") + msg + "\n")
         except Exception:
             pass
@@ -102,66 +101,64 @@ def collect_thinking(inp, secrets):
         files.setdefault(atp, inp.get("agent_id") or _agent_from_file(atp))
 
     key = hashlib.sha1(sid.encode()).hexdigest()[:16]
-    state_path = pathlib.Path(f"/tmp/ai-office-{key}.json")
-    lock = open(f"/tmp/ai-office-{key}.lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return [], None
+    state_path = oc.temp_path(f"ai-office-{key}.json")
+    with oc.file_lock(f"ai-office-{key}.lock", blocking=False) as got:
+        if not got:
+            return [], None
+        return _read_new_thinking(files, main, state_path, sid, secrets)
+
+
+def _read_new_thinking(files, main, state_path, sid, secrets):
     out = []
     try:
+        state = json.loads(state_path.read_text())
+    except Exception:
+        state = {}
+    diag = state.get("_diag") or {"thinking_total": 0, "thinking_nonempty": 0, "thinking_redacted": 0}
+    diag["transcript_exists"] = main.exists()
+    diag["files_found"] = sum(1 for f in files if os.path.exists(f))
+    diag["transcript_dir"] = sorted(os.listdir(main.parent))[:15] if main.parent.exists() else []
+    for path, file_agent in files.items():
         try:
-            state = json.loads(state_path.read_text())
-        except Exception:
-            state = {}
-        diag = state.get("_diag") or {"thinking_total": 0, "thinking_nonempty": 0, "thinking_redacted": 0}
-        diag["transcript_exists"] = main.exists()
-        diag["files_found"] = sum(1 for f in files if os.path.exists(f))
-        diag["transcript_dir"] = sorted(os.listdir(main.parent))[:15] if main.parent.exists() else []
-        for path, file_agent in files.items():
+            size = os.path.getsize(path)
+        except OSError:
+            continue
+        off = state.get(path, 0)
+        if size <= off:
+            continue
+        with open(path, "rb") as f:
+            f.seek(off)
+            chunk = f.read(min(size - off, 4_000_000))
+        end = chunk.rfind(b"\n")
+        if end < 0:
+            continue
+        state[str(path)] = off + end + 1
+        for line in chunk[:end].splitlines():
             try:
-                size = os.path.getsize(path)
-            except OSError:
+                obj = json.loads(line)
+            except Exception:
                 continue
-            off = state.get(path, 0)
-            if size <= off:
+            msg = obj.get("message")
+            if obj.get("type") != "assistant" or not isinstance(msg, dict):
                 continue
-            with open(path, "rb") as f:
-                f.seek(off)
-                chunk = f.read(min(size - off, 4_000_000))
-            end = chunk.rfind(b"\n")
-            if end < 0:
-                continue
-            state[str(path)] = off + end + 1
-            for line in chunk[:end].splitlines():
-                try:
-                    obj = json.loads(line)
-                except Exception:
-                    continue
-                msg = obj.get("message")
-                if obj.get("type") != "assistant" or not isinstance(msg, dict):
-                    continue
-                for block in msg.get("content") or []:
-                    if isinstance(block, dict) and block.get("type") == "redacted_thinking":
-                        diag["thinking_total"] += 1
-                        diag["thinking_redacted"] += 1
-                    if isinstance(block, dict) and block.get("type") == "thinking":
-                        text = (block.get("thinking") or "").strip()
-                        diag["thinking_total"] += 1
-                        if text:
-                            diag["thinking_nonempty"] += 1
-                            out.append({
-                                "hook_event_name": "Thinking",
-                                "session_id": sid,
-                                "agent_id": obj.get("agentId") or file_agent,
-                                "text": trim(oc.mask_text(text, secrets), 4000),
-                                "ts": int(time.time() * 1000),
-                            })
-        state["_diag"] = {k: diag[k] for k in ("thinking_total", "thinking_nonempty", "thinking_redacted")}
-        state_path.write_text(json.dumps(state))
-    finally:
-        fcntl.flock(lock, fcntl.LOCK_UN)
-        lock.close()
+            for block in msg.get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "redacted_thinking":
+                    diag["thinking_total"] += 1
+                    diag["thinking_redacted"] += 1
+                if isinstance(block, dict) and block.get("type") == "thinking":
+                    text = (block.get("thinking") or "").strip()
+                    diag["thinking_total"] += 1
+                    if text:
+                        diag["thinking_nonempty"] += 1
+                        out.append({
+                            "hook_event_name": "Thinking",
+                            "session_id": sid,
+                            "agent_id": obj.get("agentId") or file_agent,
+                            "text": trim(oc.mask_text(text, secrets), 4000),
+                            "ts": int(time.time() * 1000),
+                        })
+    state["_diag"] = {k: diag[k] for k in ("thinking_total", "thinking_nonempty", "thinking_redacted")}
+    state_path.write_text(json.dumps(state))
     return out[:30], diag
 
 
@@ -180,6 +177,11 @@ def main():
         inp["tool_input"]["subagent_type"] = oc.role_slug(inp["tool_input"]["subagent_type"])
     secrets = oc.known_secret_values(cfg)
     events = [build_event(inp, secrets)]
+    # 標記事件從哪裡來：總覽畫面用來區分不同的 App 和專案（以後接其他家的 AI 也用同一欄）
+    events[0]["source"] = "claude"
+    events[0]["client"] = os.environ.get("CLAUDE_CODE_ENTRYPOINT") or ""
+    if os.environ.get("CLAUDE_CODE_REMOTE"):
+        events[0]["remote"] = True
     if cfg.get("monitor", {}).get("send_thinking", True):
         try:
             thoughts, diag = collect_thinking(inp, secrets)
