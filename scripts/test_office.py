@@ -612,7 +612,7 @@ class Plugin(unittest.TestCase):
         self.assertTrue((ROOT / entry["source"] / ".claude-plugin" / "plugin.json").is_file())
         self.assertEqual(len(list((PLUGIN / "agents").glob("*.md"))), 44)
         self.assertTrue((PLUGIN / "skills" / "boss" / "SKILL.md").is_file())
-        self.assertTrue((PLUGIN / "skills" / "ai-office-start" / "SKILL.md").is_file())
+        self.assertTrue((PLUGIN / "skills" / "start" / "SKILL.md").is_file())
 
     def test_plugin_hook_command_runs_in_a_shell(self):
         # 外掛的指令會先試 python3、沒有再用 python（Windows），用 shell 實際跑一次，確認擋人的結束碼有傳回來
