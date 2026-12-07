@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""AI 辦公室：打開監控畫面（/ai-office 技能用）。
+"""AI 辦公室：打開監控畫面（/ai-office-start 技能用）。
 
   office_open.py                      檢查設定和連線，用瀏覽器打開監控畫面
   office_open.py --no-open            只檢查，不開瀏覽器

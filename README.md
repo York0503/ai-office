@@ -46,7 +46,7 @@
 這個專案也是一個 Claude 外掛市集（`.claude-plugin/marketplace.json`），外掛在 `plugins/ai-office/`，可以把 44 個角色和派工守門、監控 hooks 裝到任何專案裡用。
 
 1. Claude App：**Customize → Plugins → Add marketplace** 填 `York0503/ai-office-work`，再安裝 AI Office。Claude Code：`/plugin install ai-office --marketplace York0503/ai-office-work`。
-2. 輸入 `/ai-office` 打開監控畫面：第一次用會帶你填監控網址和兩個密碼，寫進你電腦上的 `~/.claude/ai-office.json`，之後每次都直接用瀏覽器打開「總覽」。
+2. 輸入 `/ai-office-start` 打開監控畫面：第一次用會帶你填監控網址和兩個密碼，寫進你電腦上的 `~/.claude/ai-office.json`，之後每次都直接用瀏覽器打開「總覽」。
 3. 用 `/ai-office:boss` 讓 Claude 當老闆接下工作。外掛裡的角色名稱會多一個前綴，例如 `ai-office:cto`；hook 會自動換回組織表的名稱，階層檢查和監控畫面照常運作。
 
 **改了 agents、hooks 或 CLAUDE.md 之後**，執行 `python3 scripts/build_plugin.py` 重新產生 `plugins/ai-office/`，一起 commit。不要直接改 `plugins/ai-office/` 裡的檔案；忘了重新產生時「外掛檢查」Action 會失敗。
