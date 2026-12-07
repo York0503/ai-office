@@ -12,6 +12,60 @@
 
 ---
 
+## v0.5（2026-12-07）工作專案 main 更新後自動發佈到公開工具專案
+
+### 1. 在工作專案補的功能，要手動搬回公開專案
+- **問題**：使用者平常在私人的 `ai-office-work` 工作，缺功能就直接在那裡改、合併進 main。原本的流程只有「公開 → 私人」的「同步工具更新」，改好的工具要手動搬回公開的 `ai-office`，而且搬的時候可能把工作紀錄或金鑰一起帶出去。v0.4、v0.4.1 的外掛就還沒到公開專案。
+- **怎麼發現**：使用者提出的需求。
+- **原因**：工具的來源被假設成公開專案，沒有反方向的流程；`plugins/**`、`.claude-plugin/**` 也不在 `guard.tool_paths`，推到公開專案會被守門 Action 擋。
+- **修法**：
+  - 新增「發佈工具到公開專案」Action：只在私人專案、而且設了 repository variable `OFFICE_PUBLISH_REPO` 時跑。main 更新後用 `sync_tool.py --mirror` 只挑工具檔案，跑範圍檢查和金鑰檢查，推到公開專案的 `dev`，再開 PR 到 `main`。推送用 secret `OFFICE_PUBLISH_TOKEN`。
+  - `sync_tool.py` 加 `--mirror`：不看 `sync.skip`，來源沒有的工具檔案在目的地一律刪掉；來源是 git 專案時只取 git 追蹤的檔案，被 `.gitignore` 擋住的設定和金鑰檔不會被讀到。
+  - 「同步工具更新」在設了 `OFFICE_PUBLISH_REPO` 的專案略過，避免公開專案還沒合併 `dev` 時，每週把舊版拉回工作專案。
+  - `guard.tool_paths` 加上 `.claude-plugin/**`、`plugins/**`。
+- **改了哪些檔案**：`.github/workflows/publish-tool.yml`（新）、`.github/workflows/sync-tool.yml`、`scripts/sync_tool.py`、`config/office.example.json`、`plugins/ai-office/config/office.example.json`（產生的）、`README.md`
+- **怎麼確認修好**：把工作專案和公開專案複製到暫存資料夾，在工作專案加一個 commit 進 git 的工作成果 `reports/client.md`，再放 `.env`、`config/office.json`、`office/.dev.vars`，跑發佈步驟：67 個工具檔案進公開專案的 `dev`，範圍和金鑰檢查通過，上面四個檔案都沒有帶過去。第二輪在工具檔案裡放一個假的 API 金鑰、刪掉一個工具檔案：刪除有跟著同步，金鑰檢查以 1 結束，流程會停在推送之前。
+- **還要注意**：要先設好 token 和 variable，Action 才會跑；沒設 token 時會失敗並說明原因。金鑰檢查是攔下來不推，不是自動遮掉，因為工具檔案裡出現金鑰本身就是要修的錯。commit 訊息只寫工作專案的 commit 短碼，不帶工作專案的 commit 內容。
+
+---
+
+## v0.4.1（2026-12-07）Claude App 顯示「1 plugin failed validation」
+
+### 1. 市集加得進去，但外掛沒通過驗證
+- **問題**：v0.4 合併後，在 Claude App 的 Add marketplace 填 `York0503/ai-office-work`，出現「1 plugin failed validation」。
+- **怎麼發現**：使用者實際操作時看到的錯誤畫面。
+- **原因**：v0.4 的外掛來源是整個專案根目錄，沒有 `.claude-plugin/plugin.json`，agents 指到 `.claude/agents/`，hooks 寫在市集設定裡。Claude Code 接受這種寫法，但 Claude App 和 Cowork 要的是自成一包的外掛：說明文件寫明沒有 `plugin.json` 的外掛只會列給 Claude Code，元件要放在外掛資料夾裡的標準位置。Claude App 沒有顯示更細的原因，這是照文件推斷的。
+- **修法**：
+  - 新增 `scripts/build_plugin.py`，從專案檔案產生 `plugins/ai-office/`：`.claude-plugin/plugin.json`、`agents/`、`skills/boss/`（老闆規則放在 `references/office-rules.md`）、`hooks/hooks.json`、`scripts/hooks/`、hooks 要讀的設定範本和組織表、README、LICENSE。
+  - `marketplace.json` 改成只列 `"source": "./plugins/ai-office"`，不再在市集設定裡寫元件。
+  - 拿掉 v0.4 的 `plugin/` 資料夾。
+  - 新增「外掛檢查」Action：外掛資料夾沒跟來源對齊就失敗。
+- **改了哪些檔案**：`scripts/build_plugin.py`（新）、`plugins/ai-office/`（新，產生的）、`.claude-plugin/marketplace.json`、`.github/workflows/plugin-check.yml`（新）、`plugin/`（刪除）、`README.md`
+- **怎麼確認修好**：`claude plugin validate .` 通過；`claude plugin validate plugins/ai-office --profile directory`（Anthropic 外掛目錄的檢查，比市集嚴格）只剩「沒有 icon」的警告；Claude Code 2.1.337 實際安裝後 `plugin details` 顯示 1 個 skill、44 個 agent、14 個 hook 事件；用外掛裡那份 `dispatch_guard.py` 重跑派工模擬，結果和 v0.4 一樣。
+- **還要注意**：要等合併後在 Claude App 再加一次市集才能確認。`plugins/**`、`.claude-plugin/**` 不在 `guard.tool_paths` 裡；如果要把外掛也放到公開的 `ai-office`，記得把這兩個路徑加進去。
+
+---
+
+## v0.4（2026-12-07）可以當 Claude 外掛市集安裝
+
+### 1. Claude App 加不進市集
+- **問題**：在 Claude App 的 Add marketplace 填 `York0503/ai-office-work`，出現「This repository isn't a marketplace — no manifest found at .claude-plugin/marketplace.json」。
+- **怎麼發現**：使用者實際操作時看到的錯誤畫面。
+- **原因**：專案只有 `.claude/` 專案設定，沒有外掛市集需要的 `.claude-plugin/marketplace.json`。
+- **修法**：
+  - 新增 `.claude-plugin/marketplace.json`：市集名稱 `york-ai-office`，裡面一個外掛 `ai-office`，來源是專案根目錄，直接指向現有的 `.claude/agents/*.md`，不搬動檔案。
+  - hooks 寫在市集設定裡，只帶 `office_hook.py`（監控）和 `dispatch_guard.py`（派工守門），加 `--plugin` 參數。
+  - 外掛的 agent 名稱有 `ai-office:` 前綴，`office_config.role_slug()` 把它換回組織表名稱；`dispatch_guard.py` 和 `office_hook.py` 都先換過再比對、再送出。
+  - `office_config.plugin_shadowed()`：專案自己就有同一支 hook 時，外掛那份跳過，避免重複送事件、重複計算派工。
+  - 新增 `/ai-office:boss` skill，請 Claude 讀外掛裡的 `CLAUDE.md` 當老闆（外掛不會自動載入 CLAUDE.md）。
+- **改了哪些檔案**：`.claude-plugin/marketplace.json`（新）、`plugin/skills/boss/SKILL.md`（新）、`.claude/hooks/office_config.py`、`.claude/hooks/dispatch_guard.py`、`.claude/hooks/office_hook.py`、`README.md`
+- **怎麼確認修好**：`claude plugin validate .` 通過；用 Claude Code 2.1.337 實際 `marketplace add` 本機路徑、`plugin install ai-office@york-ai-office`，`plugin details` 顯示 1 個 skill、44 個 agent、14 個 hook 事件。模擬派工：老闆→ai-office:qa-manager 放行、老闆→ai-office:reviewer 擋下、品保經理→審查員放行、品保經理→API 工程師擋下、技術長→Explore 擋下；專案已有 hook 時外掛那份會跳過；沒帶 `--plugin` 的專案 hook 行為不變。
+- **還要注意**：
+  - `.claude-plugin/` 和 `plugin/` 不在 `guard.tool_paths` 裡，同步工具不會動到它們；但 hooks 的修改屬於工具檔案，要同步回上游 `ai-office`，否則下次同步會被蓋掉。
+  - 還沒在雲端對話裡實際派一輪工確認。
+
+---
+
 ## v0.3（2026-11-17）第一次實際測試後的修正
 
 第一次在雲端對話實際測試（任務：「請品保經理派審查員檢查 README.md」），監控畫面看得到老闆、品保經理，但發現下面幾個問題。

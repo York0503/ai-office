@@ -26,6 +26,8 @@
       ".claude/agents/**",
       ".claude/hooks/**",
       ".claude/settings.json",
+      ".claude-plugin/**",
+      "plugins/**",
       "config/office.example.json",
       "config/README.md",
       "office/**",

@@ -33,13 +33,37 @@
 2. 之後在 Claude App 開雲端對話時，選那個私人專案。
 3. 工具有更新時，到私人專案的 **Actions → 同步工具更新 → Run workflow**，它會開一個 PR 讓你看過再合併。員工設定請在工具專案這邊改。
 
+**反過來，在工作專案裡改工具（選用）：** 如果你習慣在私人工作專案裡邊用邊補功能，可以讓工作專案當工具的來源，main 一更新就自動發佈到公開專案：
+1. 建一個 fine-grained token，Repository access 只選公開的工具專案，權限 **Contents** 和 **Pull requests** 都設 Read and write。
+2. 在私人工作專案的 Settings → Secrets and variables → Actions：Secrets 加 `OFFICE_PUBLISH_TOKEN`（貼上 token），Variables 加 `OFFICE_PUBLISH_REPO`（例如 `York0503/ai-office`）。要推到 `dev` 以外的分支，再加 `OFFICE_PUBLISH_BRANCH`。
+3. 之後工作專案 main 每次更新，「發佈工具到公開專案」會只挑 `guard.tool_paths` 裡、git 有追蹤的檔案推到公開專案的 `dev`，並開 PR 到 `main`。工作成果、`config/office.json`、`.env` 不會帶過去；發現像金鑰的字串就整個停下來，不推。
+4. 設了 `OFFICE_PUBLISH_REPO` 之後，「同步工具更新」會自動略過，免得把公開專案的舊版拉回來。
+
 **如果你想自己用一套：** 先 fork 這個專案（或用 Use this template）建立你自己的公開工具專案，名稱用 `ai-office`；如果改了名稱，記得設定 `guard.tool_repo`。之後照上面的步驟建立你的私人工作專案，並把 `sync.upstream_repo` 改成你自己的工具專案。
+
+## 用 Claude 外掛安裝（選用）
+
+這個專案也是一個 Claude 外掛市集（`.claude-plugin/marketplace.json`），外掛在 `plugins/ai-office/`，可以把 44 個角色和派工守門、監控 hooks 裝到任何專案裡用。
+
+1. Claude App：**Customize → Plugins → Add marketplace** 填 `York0503/ai-office-work`，再安裝 AI Office。Claude Code：`/plugin install ai-office --marketplace York0503/ai-office-work`。
+2. 用 `/ai-office:boss` 讓 Claude 當老闆接下工作。外掛裡的角色名稱會多一個前綴，例如 `ai-office:cto`；hook 會自動換回組織表的名稱，階層檢查和監控畫面照常運作。
+
+**改了 agents、hooks 或 CLAUDE.md 之後**，執行 `python3 scripts/build_plugin.py` 重新產生 `plugins/ai-office/`，一起 commit。不要直接改 `plugins/ai-office/` 裡的檔案；忘了重新產生時「外掛檢查」Action 會失敗。
+
+和直接在專案裡用的差別：
+- `CLAUDE.md` 不會自動載入（外掛不能帶 CLAUDE.md），所以老闆的規則放在 `/ai-office:boss` 這個 skill 裡。
+- 外掛不帶 `session_setup.py`（commit 前金鑰檢查）和 `guard_push.py`（公開工具專案守門），這兩個只對這個專案本身有意義。
+- 外掛讀不到你的 `config/office.json`，監控要用環境變數 `OFFICE_INGEST_URL`、`OFFICE_INGEST_TOKEN` 設定。
+- Agents 和 hooks 只在 Cowork 和 Claude Code 載入，一般聊天只用得到 skill。
+- 在已經有 `.claude/hooks/` 的專案（例如這個工作專案）裡同時開著外掛時，外掛的 hooks 會自動讓位，事件不會送兩次。
 
 ## 檔案
 
 ```
 CLAUDE.md                        老闆的工作規則
 CHANGELOG.md                     修改紀錄：每次修了什麼、為什麼、怎麼確認
+.claude-plugin/marketplace.json  Claude 外掛市集設定（外掛名稱 ai-office）
+plugins/ai-office/                外掛本體（由 scripts/build_plugin.py 產生，不要直接改）
 .claude/agents/                  專案經理、7 個部門主管、5 個組長、31 個員工
 .claude/settings.json            hooks 設定 ＋ 打開思考摘要
 .claude/hooks/office_hook.py     把事件送到監控後台（送出前遮罩金鑰，附思考摘要診斷）
@@ -50,9 +74,9 @@ CHANGELOG.md                     修改紀錄：每次修了什麼、為什麼�
 config/office.example.json       設定範本（會上傳）
 config/office.json               你的真實設定（不會上傳）
 office/                          監控後台（Cloudflare Worker）和畫面
-scripts/                         金鑰檢查、檔案範圍檢查、同步工具
+scripts/                         金鑰檢查、檔案範圍檢查、同步和發佈工具
 .githooks/pre-commit             commit 前的金鑰檢查
-.github/workflows/               部署、公開專案守門、同步工具
+.github/workflows/               部署、公開專案守門、同步工具、發佈工具
 ```
 
 ## 設定

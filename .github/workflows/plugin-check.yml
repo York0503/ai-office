@@ -1,0 +1,17 @@
+name: 外掛檢查 / Plugin check
+# plugins/ai-office 是 scripts/build_plugin.py 從專案檔案產生的；改了 agents、hooks 或 CLAUDE.md 卻忘了重新產生時，這裡會失敗。
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 外掛資料夾跟來源一致
+        run: python3 scripts/build_plugin.py --check

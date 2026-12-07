@@ -55,6 +55,8 @@ def hierarchy_problem(caller, target, roles, allowed):
 
 
 def main():
+    if oc.plugin_shadowed(__file__):
+        return
     raw = sys.stdin.read()
     inp = json.loads(raw) if raw.strip() else {}
     ev = inp.get("hook_event_name")
@@ -77,8 +79,8 @@ def main():
 
         if ev != "PreToolUse" or inp.get("tool_name") not in ("Agent", "Task"):
             return
-        target = (inp.get("tool_input") or {}).get("subagent_type") or "general-purpose"
-        caller = inp.get("agent_type") if inp.get("agent_id") else "boss"
+        target = oc.role_slug((inp.get("tool_input") or {}).get("subagent_type") or "general-purpose")
+        caller = oc.role_slug(inp.get("agent_type")) if inp.get("agent_id") else "boss"
 
         if cfg.get("guard", {}).get("enforce_hierarchy", True):
             roles, allowed = oc.load_roster()

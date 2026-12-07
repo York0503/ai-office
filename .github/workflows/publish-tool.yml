@@ -1,0 +1,80 @@
+name: 發佈工具到公開專案 / Publish tool
+# 只在私人的工作專案、而且設了 repository variable OFFICE_PUBLISH_REPO（例如 York0503/ai-office）時跑。
+# main 有更新時：只挑工具檔案（config/office.example.json 的 guard.tool_paths，且只取 git 追蹤的檔案），
+# 檢查範圍和金鑰，推到公開專案的 dev 分支（OFFICE_PUBLISH_BRANCH 可改），再開 PR 到公開專案的 main。
+# 工作成果、config/office.json、.env 這類不在工具範圍的檔案一律不會帶過去；發現像金鑰的字串就整個停下來，不推。
+# 需要 secret OFFICE_PUBLISH_TOKEN：只授權公開專案的 fine-grained token，權限 Contents 和 Pull requests 都是 Read and write。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: publish-tool
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.event.repository.private == true && vars.OFFICE_PUBLISH_REPO != ''
+    runs-on: ubuntu-latest
+    env:
+      PUBLIC_REPO: ${{ vars.OFFICE_PUBLISH_REPO }}
+      BRANCH: ${{ vars.OFFICE_PUBLISH_BRANCH || 'dev' }}
+      GH_TOKEN: ${{ secrets.OFFICE_PUBLISH_TOKEN }}
+    steps:
+      - name: 確認有發佈用的 token
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::沒有設定 secret OFFICE_PUBLISH_TOKEN，沒辦法推到 $PUBLIC_REPO。"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          path: work
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.OFFICE_PUBLISH_REPO }}
+          token: ${{ secrets.OFFICE_PUBLISH_TOKEN }}
+          path: public
+          fetch-depth: 0
+      - name: 切到發佈分支
+        working-directory: public
+        run: |
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+            git checkout "$BRANCH"
+          else
+            git checkout -b "$BRANCH"
+          fi
+      - name: 只複製工具檔案
+        run: python3 work/scripts/sync_tool.py --mirror work public
+      - name: 檢查範圍和金鑰
+        working-directory: public
+        run: |
+          git add -A
+          git diff --cached --name-only --diff-filter=ACMR > "$RUNNER_TEMP/changed.txt"
+          echo "這次要發佈的檔案："; cat "$RUNNER_TEMP/changed.txt"
+          python3 scripts/check_public_paths.py "$RUNNER_TEMP/changed.txt"
+          python3 scripts/check_secrets.py --staged
+      - name: 推到公開專案並開 PR
+        working-directory: public
+        run: |
+          if git diff --cached --quiet; then
+            echo "公開專案的工具已經是最新版。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "同步工具更新（工作專案 ${GITHUB_SHA::7}）"
+          git push origin "$BRANCH"
+          BASE=$(gh api "repos/$PUBLIC_REPO" --jq .default_branch)
+          if [ "$BRANCH" = "$BASE" ]; then exit 0; fi
+          OPEN=$(gh pr list --repo "$PUBLIC_REPO" --head "$BRANCH" --base "$BASE" --state open --json number --jq length)
+          if [ "$OPEN" = "0" ]; then
+            gh pr create --repo "$PUBLIC_REPO" --head "$BRANCH" --base "$BASE" --title "同步工具更新" \
+              --body "工作專案 main 更新後自動發佈的工具檔案。只含 guard.tool_paths 裡、git 有追蹤的檔案，已經過範圍和金鑰檢查。看過沒問題再合併。"
+          fi
+          echo "已推到 $PUBLIC_REPO 的 $BRANCH 分支。" >> "$GITHUB_STEP_SUMMARY"

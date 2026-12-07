@@ -166,11 +166,18 @@ def collect_thinking(inp, secrets):
 
 
 def main():
+    if oc.plugin_shadowed(__file__):
+        return
     cfg = oc.load()
     if not (cfg.get("monitor", {}).get("ingest_url") or "").strip():
         return
     raw = sys.stdin.read()
     inp = json.loads(raw) if raw.strip() else {}
+    # 外掛模式下 agent 名稱有 "ai-office:" 前綴，換回組織表的名稱，監控畫面才認得
+    if inp.get("agent_type"):
+        inp["agent_type"] = oc.role_slug(inp["agent_type"])
+    if isinstance(inp.get("tool_input"), dict) and inp["tool_input"].get("subagent_type"):
+        inp["tool_input"]["subagent_type"] = oc.role_slug(inp["tool_input"]["subagent_type"])
     secrets = oc.known_secret_values(cfg)
     events = [build_event(inp, secrets)]
     if cfg.get("monitor", {}).get("send_thinking", True):
