@@ -47,5 +47,5 @@ jobs:
           git commit -m "同步工具更新"
           git push origin "$BR"
           gh pr create --head "$BR" --title "同步工具更新" \
-            --body "從上游工具專案同步的變更。合併前請看一下有沒有蓋掉你在這個專案自己改過的地方。" \
+            --body "從上游工具專案同步的變更。合併前請看一下有沒有蓋掉你在這個專案自己改過的地方。office/src 合併到 main 會自動部署，而且部署的頁面讀得到你瀏覽器裡的私鑰，請確認改動。" \
           || echo "沒辦法自動開 PR（要在 Settings → Actions → General 勾選允許 GitHub Actions 建立 PR）。請到 https://github.com/$REPO/compare/$BR 手動開。" >> "$GITHUB_STEP_SUMMARY"

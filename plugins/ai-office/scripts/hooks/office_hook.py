@@ -5,6 +5,9 @@
 - 以 async 方式執行，不會拖慢 Claude；任何錯誤都安靜跳過（exit 0、不輸出）。
 - 送出前會遮罩看起來像金鑰、密碼、token 的字串；.env、金鑰檔這類檔案的內容完全不送。
 - 沒設定監控網址（monitor.ingest_url / OFFICE_INGEST_URL）就什麼都不送。
+- 端對端加密：每筆事件在本機用公鑰加密（臨時 X25519 + HKDF-SHA256 + AES-256-GCM）後才送出，
+  Cloudflare 存的只有密文；hook 只有公鑰，加密完自己也解不開，私鑰只在使用者的瀏覽器。
+  沒設公鑰（OFFICE_E2E_PUBKEY / monitor.e2e_pubkey）或沒有加密工具時完全不送，絕不送明文。
 """
 import glob
 import hashlib
@@ -25,6 +28,8 @@ HIDDEN = "（敏感檔案，內容不送出）"
 
 
 def debug(msg):
+    """OFFICE_DEBUG 開著時寫一行到暫存資料夾的 log。log 不加密，所以 msg 只能有固定字樣、數字、
+    事件類型名稱和例外類別名稱；絕不能放事件內容、例外訊息或 repr（可能帶著 prompt、指令、路徑）。"""
     if os.environ.get("OFFICE_DEBUG"):
         try:
             with open(oc.temp_path("ai-office-debug.log"), "a", encoding="utf-8") as f:
@@ -69,7 +74,8 @@ def build_event(inp, secrets):
     ev["ts"] = int(time.time() * 1000)
     for n in (MAX_STR, 400, 120):
         out = trim(ev, n)
-        if len(json.dumps(out, ensure_ascii=False).encode()) <= MAX_EVENT_BYTES:
+        # 單獨的 surrogate（例如 "\ud83d"）編不成 UTF-8；用 replace 量長度，整筆照送（office_config._plaintext 同樣處理）
+        if len(json.dumps(out, ensure_ascii=False).encode("utf-8", errors="replace")) <= MAX_EVENT_BYTES:
             return out
     return {k: out.get(k) for k in ("session_id", "hook_event_name", "agent_id", "agent_type",
                                     "tool_name", "tool_use_id", "ts")}
@@ -168,6 +174,8 @@ def main():
     cfg = oc.load()
     if not (cfg.get("monitor", {}).get("ingest_url") or "").strip():
         return
+    if not oc.e2e_pubkey(cfg):  # 沒有公鑰就不送（post_events 也會再擋一次），連讀都不用讀
+        return
     raw = sys.stdin.read()
     inp = json.loads(raw) if raw.strip() else {}
     # 外掛模式下 agent 名稱有 "ai-office:" 前綴，換回組織表的名稱，監控畫面才認得
@@ -192,14 +200,15 @@ def main():
                                    remote=bool(os.environ.get("CLAUDE_CODE_REMOTE")),
                                    ts=int(time.time() * 1000)))
         except Exception as e:
-            debug(f"thinking: {e!r}")
+            debug(f"thinking: {type(e).__name__}")
     oc.post_events(cfg, events, wait=True)
-    debug(f"sent {len(events)} {inp.get('hook_event_name')}")
+    name = inp.get("hook_event_name")
+    debug(f"sent {len(events)} {name if isinstance(name, str) and name.isidentifier() and len(name) <= 40 else '?'}")
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception as e:
-        debug(f"error: {e!r}")
+        debug(f"error: {type(e).__name__}")
     sys.exit(0)

@@ -11,9 +11,6 @@
     "account_id": "",
     "api_token": ""
   },
-  "limits": {
-    "max_dispatch_per_round": 30
-  },
   "guard": {
     "tool_repo": "ai-office",
     "tool_paths": [
@@ -34,8 +31,7 @@
       ".github/**",
       ".githooks/**",
       "scripts/**"
-    ],
-    "enforce_hierarchy": true
+    ]
   },
   "sync": {
     "upstream_repo": "York0503/ai-office",

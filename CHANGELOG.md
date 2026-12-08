@@ -12,6 +12,88 @@
 
 ---
 
+## v0.7.0（2026-12-07）監控資料端對端加密（兩把鑰匙）、拿掉派工限制
+
+### 1. 上傳到 Cloudflare 的監控資料是明文
+- **問題**：hooks 把完整事件（使用者的話、指令、檔案路徑、cwd、思考摘要）明文送到 Cloudflare，Worker 和 Cloudflare 都看得到。
+- **怎麼發現**：使用者要求第三方只能看到密文。
+- **原因**：原本的設計只做金鑰遮罩，沒有加密。
+- **修法**：hooks 在本機加密每一筆事件，只送 `{ts, sid, blob}`；加密方式在第 2 輪改成公鑰／私鑰兩把鑰匙（見第 4 項）。沒有公鑰或沒有 Python `cryptography` 套件時完全不送（第 1 輪修正後已拿掉 openssl 備援，見第 3 項）。Worker 改存密文（`events_v2`、`sessions_v2`），一筆不合格整包拒收，舊明文表在第一次啟動時刪除；保留天數改成 `RETENTION_DAYS`（預設永久）；監控畫面加 CSP。新增同步的 `office_notice.py`，有監控網址卻沒公鑰時在對話開始提示一次。`office_open.py` 和 curl 帶 `User-Agent: ai-office-hook/1.0`（Cloudflare 會擋 urllib 預設 UA，error 1010），連線檢查前先在本機確認公鑰和加密工具（新代碼 `NO_KEY`、`NO_CRYPTO`）。
+- **改了哪些檔案**：`.claude/hooks/office_config.py`、`office_hook.py`、`office_open.py`、`office_notice.py`（新）、`.claude/settings.json`、`office/src/index.js`、`office/src/dashboard.html`（瀏覽器端解密、貼上私鑰）、`office/wrangler.toml`、`office/README.md`、`office/test/worker_test.mjs`（新）、`office/test/interop_test.mjs`（新）、`office/test/interop_gen.py`（新）、`office/test/dashboard_test.mjs`（新）、`office/test/dashboard_stub_server.mjs`（新）、`scripts/build_plugin.py`、`scripts/test_office.py`、`README.md`、`config/README.md`、`config/office.example.json`、`plugins/ai-office/`（重新產生）
+- **怎麼確認修好**：`python3 scripts/test_office.py` 攔下實際送出的 body，確認找不到 prompt、指令、路徑、cwd、session_id 的任何 6 字以上片段；`node office/test/interop_test.mjs` 確認 Python 加密、瀏覽器 WebCrypto 解得開；`node office/test/worker_test.mjs` 用 `wrangler dev --local` 確認明文整包 400、API 只回 `{id, ts, blob}`、保留和 CSP 正確。
+- **還要注意**：Worker 部署後舊的明文監控資料會被刪除且無法還原；舊版 hooks 送來的明文會被拒收，所有電腦要一起更新。私鑰掉了舊資料就解不開。監控畫面要貼上私鑰才能看。
+
+### 2. 拿掉派工守門
+- **問題**：派工階層檢查和每輪上限擋住了正常工作。
+- **怎麼發現**：使用者要求解除派工限制，保留安全鎖。
+- **原因**：`dispatch_guard.py` 在 `UserPromptSubmit` 和 `PreToolUse(Agent|Task)` 擋人。
+- **修法**：刪掉 `dispatch_guard.py`（專案和外掛）和它的掛載；範本拿掉 `limits.max_dispatch_per_round`、`guard.enforce_hierarchy`；`OFFICE_MAX_DISPATCH` 不再有作用。`guard_push.py`、commit 前金鑰檢查、敏感檔擋推不變。
+- **改了哪些檔案**：`.claude/hooks/dispatch_guard.py`（刪除）、`.claude/settings.json`、`config/office.example.json`、`config/README.md`、`scripts/build_plugin.py`、`scripts/test_office.py`、`README.md`、`.claude-plugin/marketplace.json`、`.github/workflows/plugin-check.yml`、`plugins/ai-office/`（重新產生）
+- **怎麼確認修好**：流程測試確認專案和外掛的 hooks 都沒有會擋 Agent / Task 的同步掛載，實際連派 50 次都沒被擋；守門和金鑰檢查的測試照常通過。
+- **還要注意**：派工規矩現在只靠 `CLAUDE.md` 和各角色說明，沒有機制強制。
+
+### 3. 第 1 輪修正（品保部、平台部審查後）
+- **問題**：審查找到 14 項：openssl 備援會把 AES 子金鑰放進程序參數；commit 前掃描抓不到 e2e 金鑰；`OFFICE_DEBUG` 的 log 會寫出明文；單獨的 surrogate 讓整筆事件被丟；Worker 可以被灌爆（任意 ts、65536 字元 blob、沒有每日上限）；總覽每次都抓全部事件；dashboard 可被 `__proto__` 類 agent_id 汙染；`RETENTION_DAYS` 寫錯時行為不明；設定檔先寫後 chmod；金鑰 padding 規則兩邊不一致；dispatch_guard 的殘留程式；文件沒寫清楚剩下的風險。
+- **怎麼發現**：品保部和平台部審查 v0.7.0。
+- **原因**：第一版以「能加密、能解密」為主，沒有逐一考慮除錯、異常輸入、濫用和文件誠實度。
+- **修法**：
+  1. 拿掉 openssl 備援（使用者決定），只用 `cryptography`；沒有就完全不送。`office_notice.py`、`office_open.py`（`NO_CRYPTO`）提示 `python3 -m pip install --user cryptography`。
+  2. 金鑰掃描加上端對端加密鑰匙的規則（第 4 項改成抓 `AIO-SK1-` 私鑰格式，並標出 `AIO-PK1-` 公鑰）；`ai-office.json` 列為敏感檔；`.gitignore` 加 `.claude/settings.local.json`。
+  3. `office_hook.py` 的除錯 log 只記事件類型和例外類別名稱，不再寫例外 repr（裡面可能有 prompt）。
+  4. 單獨 surrogate 用 `errors="replace"` 編碼，整筆照送。
+  5. Worker：`ts` 跟伺服器時間差超過 10 分鐘整包 400；blob 上限 65536 → 32800 字元（= 24600 bytes；第 4 項改格式後 hook 端明文上限是 24539 bytes，Python `E2E_MAX_BLOB` 和 Worker `MAX_BLOB_CHARS` 同值並互相註明）；每日上限 `DAILY_MAX_EVENTS`（20 萬筆）、`DAILY_MAX_BYTES`（2 億字元），超過 429；常數和解析函式移到 `office/src/limits.js`。
+  6. 總覽增量抓取：`/api/overview` 加 `after=<sid>:<id>,...`，只回新事件，回 `reset`、`skipped`、`truncated`、`retention_days`；回應的 blob 合計最多 400 萬字元。`/api/sessions` 改回 `{sessions, retention_days}`。
+  7. `RETENTION_DAYS`（和 `DAILY_*`）只接受正整數字串，其他一律永久（`DAILY_*` 用預設）；`wrangler.toml` 註明只能在那裡設，Cloudflare 後台設的值每次部署會被清掉。
+  8. `office_open.py` 用 `os.open(..., 0o600)` 直接建立設定檔，已存在的檔案也改成 0600；`KEY_HELP` 改為「不要放進 GitHub、Cloudflare 或任何專案檔案」。
+  9. 鑰匙格式規則 Python 和 dashboard 兩邊一致（第 4 項改成 `AIO-PK1-` / `AIO-SK1-` 格式），`interop_test.mjs` 加共用測試向量，同時比對 Python 和 dashboard。
+  10. 監控畫面（前端組）：用 `Object.create(null)` / `Map` 防 `__proto__` 類 agent_id；總覽改增量抓取，筆數顯示「≥N」；SubagentStop 的 agent 類型從同一個 agent_id 補上，判斷不了時顯示「未知 agent」；顯示保留天數；`parseKey` 照共用規則；移除 `DispatchBlocked`。登入頁和監控畫面加 `translate="no"` 與 `<meta name="google" content="notranslate">`。
+  11. 清掉 dispatch_guard 移除後沒人用的 `office_config.load_roster`；外掛不再附 `office/src/roster.json`（hooks 不讀了），更新 `build_plugin.py` 過時的註解。
+  12. 文件誠實寫出剩下的風險（README「端對端加密的限制」，第 4 項改成兩把鑰匙後整段重寫）：能改 Worker 或 main 的人（含 agent）可以換掉頁面偷鑰匙；安全鎖是防呆不是防賊；Cloudflare 看得到時間、長度、筆數、IP；舊明文刪除後約 30 天內可用時間點還原救回；雲端請用個人環境、鑰匙不可放 `.claude/settings*.json`。README 更正「只用 Python 標準庫」：hooks 需要 `cryptography`，interop / dashboard 測試需要 Node 和 playwright。
+- **改了哪些檔案**：`.claude/hooks/office_config.py`、`office_hook.py`、`office_open.py`、`.gitignore`、`office/src/index.js`、`office/src/limits.js`（新）、`office/src/dashboard.html`、`office/wrangler.toml`、`office/test/worker_test.mjs`、`office/test/interop_test.mjs`、`office/test/interop_gen.py`、`office/test/dashboard_test.mjs`、`office/test/dashboard_stub_server.mjs`、`scripts/build_plugin.py`、`scripts/test_office.py`、`README.md`、`office/README.md`、`config/README.md`、`CHANGELOG.md`、`plugins/ai-office/`（重新產生）
+- **怎麼確認修好**：`python3 scripts/test_office.py`（新增：沒有 cryptography 時一個 byte 都不送且提示安裝指令、程式碼裡沒有 openssl 後端、hex/base64/JSON/env 形式的 e2e 金鑰都被 `find_secrets` 和 `check_secrets.py` 抓到而雜湊不誤判、`OFFICE_DEBUG=1` 加單獨 surrogate 時 log 裡找不到 prompt、surrogate 事件照送、設定檔 0600、Python 和 Worker 的 blob 上限同值、最大的 hook 事件不會再被截斷）；`node office/test/worker_test.mjs`（ts 範圍、blob 邊界 32800、每日上限 429、`RETENTION_DAYS` 各種寫法、總覽 after / reset / skipped / truncated、400 萬字元上限、登入頁 notranslate）；`node office/test/interop_test.mjs`（共用金鑰向量）。
+- **還要注意**：hooks 現在一定要有 `cryptography`，沒裝的電腦監控會整個停掉（只會在對話開始提示一次）。電腦時間差超過 10 分鐘時事件會被拒收，hook 不會重送。`/api/sessions` 回傳格式變了，舊版監控畫面要一起更新（同一個 Worker 提供，部署時就會一起換）。
+
+### 4. 第 2 輪修正：改用兩把鑰匙（公鑰加密、私鑰解密）
+- **問題**：原本是一把對稱金鑰，hooks 要用它加密，所以它一定放在跑 Claude 的環境裡，同一個環境裡的 agent 讀得到它，也就解得開所有監控資料。
+- **怎麼發現**：第 1 輪修正後，README「端對端加密的限制」第一條就寫著這個風險（agent 讀得到對稱金鑰）。
+- **原因**：對稱加密的加密和解密用同一把金鑰，hooks 端能加密就一定能解密。
+- **修法**：改成非對稱的兩把鑰匙，舊格式完全不相容（舊的 `OFFICE_E2E_KEY` 和 `monitor.e2e_key` 已移除，因為尚未部署過，不做遷移）。
+  1. **公鑰** `AIO-PK1-` + 43 字元：放雲端環境變數 `OFFICE_E2E_PUBKEY` 或 `~/.claude/ai-office.json` 的 `monitor.e2e_pubkey`，也可用 `OFFICE_SETUP_E2E` 傳給 `office_open.py --setup`（只收公鑰，收到私鑰會拒絕）。私鑰貼進公鑰設定會被當成沒設並提示。
+  2. **私鑰** `AIO-SK1-` + 86 字元：存密碼管理器，只在打開監控畫面時貼到瀏覽器；不放進雲端環境、repo、設定檔或任何檔案。
+  3. **指紋**：8 位小寫 hex，產生時和監控畫面都會顯示，用來確認兩邊是同一對。
+  4. `office_open.py --gen-keys`：使用者自己在終端機跑，一次產生一對、自測、印出公鑰、私鑰和指紋，不寫任何檔案。
+  5. 加密：每筆事件產生臨時 X25519 鑰匙對，跟公鑰做 X25519 → HKDF-SHA256 → AES-256-GCM，blob 版本 byte 為 `0x02`；Worker 只收 `0x02`。hooks 只有公鑰，加密後自己也解不開。對話代號 `sid` 改用公鑰派生的 HMAC。
+  6. commit 前掃描抓私鑰格式；公鑰格式也會被標出來（不算洩漏，但不該進公開 repo）。
+  7. 監控畫面用 WebCrypto 的 X25519 解密，需要 Chrome 133、Firefox 130、Safari 17 以上。
+  8. README「端對端加密的限制」整段重寫：agent 讀不到內容了；持有公鑰的人（包括 agent）可以偽造事件；能推 main 的 agent 仍可換掉監控畫面，在貼私鑰時偷走（已知並接受，維持自動部署）；Cloudflare 看得到時間、長度、筆數、IP，同一對話的事件可以關聯在一起；安全鎖是防呆不是安全邊界。
+- **改了哪些檔案**：`.claude/hooks/office_config.py`、`office_hook.py`、`office_open.py`、`office_notice.py`、`office/src/index.js`、`office/src/limits.js`、`office/src/dashboard.html`、`office/test/`、`scripts/test_office.py`、`scripts/build_plugin.py`、`README.md`、`config/README.md`、`office/README.md`、`CHANGELOG.md`、`plugins/ai-office/`（重新產生）
+- **怎麼確認修好**：`python3 scripts/test_office.py`（新增：只持有公鑰的 hook 端拿它知道的一切（公鑰、token、sid、ts 和這些值的雜湊）當私鑰都解不開自己送出的資料；錯的私鑰、配錯的公鑰解不開；改 sid / ts（AAD）、版本 byte、臨時公鑰、nonce、密文、tag 都解不開；攔下交給 curl 的 stdin 沒有任何明文片段和鑰匙；`find_secrets` / `check_secrets.py` 抓得到私鑰和公鑰格式；只去 ASCII 空白，U+00A0 / U+3000 包住的鑰匙無效；`--gen-keys` 印出一對可互解的鑰匙且不寫任何檔案；私鑰放進 `OFFICE_SETUP_E2E` 或公鑰設定被拒絕並提示；blob 版面跟規格逐 byte 相同）；`node office/test/worker_test.mjs`（`0x01` 一律 400、`0x02` 剛好 61 bytes 合格、60 bytes 400、32800 字元上限）；`node office/test/interop_test.mjs`、`node office/test/dashboard_test.mjs`（Python 用公鑰加密、瀏覽器用私鑰解得開）。
+- **還要注意**：持有公鑰的人可以偽造事件，畫面內容不能當成證據。私鑰掉了舊資料就解不開；私鑰外洩就重新產生一對、換掉公鑰。舊瀏覽器（不支援 WebCrypto X25519）打不開監控畫面。
+
+### 5. 品保第 2 次檢查後的修正（安全邊界寫準、配合 Cloudflare 免費方案）
+- **問題**：
+  1. 文件把風險講得比實際小：英文摘要寫「neither Cloudflare nor the agents can read the events」、「pasted into the dashboard only when you open it」，中文寫「只在打開監控畫面時貼」、「Cloudflare 看不到內容」。實際上私鑰貼上後會留在瀏覽器，監控畫面每次載入都會自動讀取；能換掉頁面的也不只能推 main 的 agent，還有 Cloudflare 本身和拿得到 `CLOUDFLARE_API_TOKEN` 的人。
+  2. 文件沒說監控不是完整紀錄（可偽造、可灌爆、Cloudflare 可刪除／重排／重複事件），也沒說密文長度會洩漏明文長度。
+  3. 每日上限預設 20 萬筆 / 200 MB，遠超過 Cloudflare 免費方案撐得住的量（Durable Objects 每天 10 萬列寫入、帳號 5 GB 儲存）；超過免費額度時寫入會直接報錯，使用者也看不到今天用了多少。
+  4. 監控畫面：解密快取只比對 `id` 和 `blob`，同一筆密文被換到別的對話或改了時間（`sid`、`ts` 是加密時綁定的資料）時，畫面會沿用快取的解密結果，看不出對不上；欄位型別不對的事件可能讓整頁壞掉；私鑰匯入失敗時輸入框沒清空（私鑰留在畫面上）；對話頁的「無法解密」把其他對話也算進來；「記住這台裝置」的說明讓人以為不勾就不會存。
+  5. 監控網址帶 `?k=<VIEW_TOKEN>` 寫進 repo 時，commit 前檢查抓不到。
+  6. hook 會讀 repo 範本檔裡的 `monitor.ingest_url`、`monitor.e2e_pubkey`：agent 改了範本，就能把監控資料導到別的網址、改用別人的公鑰加密。
+- **怎麼發現**：品保部第 2 次檢查 v0.7.0；技術長到 GitHub `cloudflare/cloudflare-docs` production 分支查證免費方案的數字。
+- **原因**：前幾輪的文件以「加密做得到什麼」為主，沒有逐條對照實際行為（私鑰怎麼存、誰能部署）；上限當初是照「正常重度使用」估的，沒有對照免費方案。
+- **修法**（使用者決定：agent 只跑在 Anthropic 雲端、在自己電腦或手機看監控；Cloudflare 先用免費方案）：
+  1. **監控畫面（前端組）**：解密快取改比對 `sid`、`ts`、`id`、`blob`；欄位型別不對的事件只標成無法顯示，不會讓整頁壞掉；私鑰匯入失敗時清空輸入框；對話頁的「無法解密」只算本對話；「記住這台裝置」說明改成：不勾也會暫存在這個瀏覽器的資料夾直到分頁關閉，勾了就一直存在這個瀏覽器。
+  2. **每日上限（後端組）**：`DAILY_MAX_EVENTS`、`DAILY_MAX_BYTES` 預設調低到免費方案撐得住的範圍（`DAILY_MAX_EVENTS = 5000`、`DAILY_MAX_BYTES = 25000000`，見 `office/wrangler.toml`。實測每筆事件寫 7～9 列、保留清理保守算 3 列，5000 × 11 = 55,000 列，約為免費方案每天 10 萬列的 55%；25 MB/天約 200 天寫滿 5 GB。另外新增 `sessions_v2(last_ts)` 索引，避免對話變多後輪詢把每天的讀取額度用光）。Durable Object 寫入失敗（例如免費額度或儲存用完）回 503，不再是 500。`/api/sessions`、`/api/overview` 多一個 `usage` 欄位，監控畫面上方顯示今天的用量：用到 80% 以上變黃色；已滿、被拒收（429）或寫入失敗時變紅色，顯示「今天容量已滿，新紀錄暫停記錄，agent 可能仍在工作」。
+  3. **金鑰掃描（後端組）**：`check_secrets.py`（規則在 `office_config.py`）會抓帶 `?k=`（32 位以上十六進位的 VIEW_TOKEN）的監控網址。
+  4. **設定讀取（後端組）**：hook 忽略 repo 範本檔（`config/office.example.json`、外掛的 `config/office.example.json`）中的 `monitor.ingest_url`、`monitor.e2e_pubkey`，這兩個值只認環境變數、個人設定檔（`~/.claude/ai-office.json` 或 `OFFICE_CONFIG`）和不上傳的 `config/office.json`。
+  5. **同步 PR 提醒（後端組）**：`sync-tool.yml` 開的同步 PR 說明加一句：`office/src` 合併到 main 會自動部署，而監控頁面讀得到瀏覽器裡的私鑰，合併前請看過。
+  6. **文件（首席架構師）**：README「端對端加密的限制」整段重寫成 7 點：agent 讀不到內容；在跑 agent 以外的裝置看（自己電腦也跑 agent 時，不要用同一台、同一個作業系統使用者的瀏覽器看）；監控畫面可以被換掉，而且頁面每次載入都會讀已存的私鑰，能換頁的有能推 main 的人或 agent、Cloudflare 本身、拿得到 `CLOUDFLARE_API_TOKEN` 的人（包括有 admin 權限、能新增 workflow 的 agent），使用者能做的是不勾「記住」、打開 GitHub Actions 通知留意不明部署；監控不是完整紀錄（持公鑰和 INGEST_TOKEN 者可偽造、灌爆，Cloudflare 可刪除、重排、重複）；metadata（時間、IP、對話代號，密文長度精確反映明文長度）；私鑰用有端對端加密的密碼管理器保管、用沒裝擴充套件的瀏覽器設定檔或手機看；安全鎖是防呆。新增「Cloudflare 免費方案的上限」（額度和來源、00:00 UTC 重置、輪詢也算請求、429 / 503 / Error 1027 各會怎樣、hook 不重送、怎麼看用量、永久保留遲早寫滿、怎麼設 `RETENTION_DAYS`）和「已定案的事」。英文摘要、外掛 README、`/ai-office:start` 技能說明、`office/README.md` 同步改寫，所有「只在打開時貼」、「Cloudflare／agent 都看不到」的說法都改掉。
+  7. **已定案、不做**：不做 GitHub 分支／權限保護（免費私人 repo 不支援，而且 agent 有 admin 權限）；INGEST_TOKEN 留在雲端環境，agent 讀得到（它只能送事件、不能讀資料）。評估後不做：私鑰改存 IndexedDB、事件序號、密文長度填充、改部署流程、改 hook 用 curl 帶 token 的方式。
+- **改了哪些檔案**：`office/src/dashboard.html`、`office/src/index.js`、`office/src/limits.js`、`office/wrangler.toml`、`office/test/worker_test.mjs`、`office/test/dashboard_test.mjs`、`office/test/dashboard_stub_server.mjs`、`.claude/hooks/office_config.py`、`scripts/test_office.py`、`.github/workflows/sync-tool.yml`、`scripts/build_plugin.py`（外掛 README、`start` 技能說明）、`README.md`、`office/README.md`、`CHANGELOG.md`、`config/README.md`、`.claude/hooks/office_hook.py`、`.claude/hooks/office_open.py`（說明文字）、`plugins/ai-office/`（重新產生）
+- **怎麼確認修好**：`python3 scripts/build_plugin.py --check` 確認外掛和來源一致；`python3 scripts/check_secrets.py` 掃過改過的文件沒有金鑰、真實網址或帶觀看密碼的網址；全文搜尋確認沒有留下「只在打開監控畫面時貼」、「neither Cloudflare nor the agents」之類的說法。`python3 scripts/test_office.py` 107 項通過；`node office/test/worker_test.mjs` 329 項通過（含用 rowsWritten 實測每筆寫入列數）；`node office/test/interop_test.mjs` 80/80；`node office/test/dashboard_test.mjs` 替身 99/99、真本機 Worker 84/84。
+- **還要注意**：監控畫面被換掉、偽造事件、Cloudflare 刪改事件這幾個風險沒有解決，只是寫清楚並決定接受。免費方案的數字以 Cloudflare 官方最新文件為準，可能會變。每日上限調低後，重度使用的日子可能提早滿；滿了只是監控暫停記錄，agent 照常工作，但那段時間的事件不會補送。永久保留遲早會寫滿 5 GB，請設 `RETENTION_DAYS`。
+
+---
+
 ## v0.6.3（2026-12-07）`/ai-office:start` 誤報連不上（HTTP 403）
 
 ### 1. 後台明明連得上，`/ai-office:start` 卻說被擋

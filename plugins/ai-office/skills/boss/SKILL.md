@@ -18,4 +18,4 @@ description: 用 AI 辦公室的方式接下工作：你當「老闆」，判斷
 - 品保經理：`ai-office:qa-manager`
 - 內容總監：`ai-office:content-director`
 
-主管和組長往下派人時也一樣加 `ai-office:` 前綴。階層和每輪派工上限由外掛的 hook 照常檢查。
+主管和組長往下派人時也一樣加 `ai-office:` 前綴。

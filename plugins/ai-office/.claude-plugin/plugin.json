@@ -1,8 +1,8 @@
 {
   "name": "ai-office",
   "displayName": "AI Office",
-  "version": "0.6.3",
-  "description": "AI 辦公室：專案經理、7 個部門主管、5 個組長、31 個員工的 subagents；hook 強制派工階層和每輪上限，並可把事件送到你自己的 Cloudflare 監控後台。",
+  "version": "0.7.0",
+  "description": "AI 辦公室：專案經理、7 個部門主管、5 個組長、31 個員工的 subagents；可把事件端對端加密後送到你自己的 Cloudflare 監控後台。",
   "author": {
     "name": "York0503"
   },
