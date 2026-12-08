@@ -22,7 +22,7 @@ import filecmp
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "plugins" / "ai-office"
 NAME = "ai-office"
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 HOOK_SCRIPTS = ("office_hook.py", "office_notice.py", "office_config.py", "office_open.py")
 
 MANIFEST = {

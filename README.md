@@ -103,7 +103,7 @@ scripts/                         金鑰檢查、檔案範圍檢查、同步和�
    - **私鑰**（`AIO-SK1-` 加 86 個字元）：存進有端對端加密的密碼管理器，要看監控時貼到監控畫面解密。貼上後瀏覽器會留著它（不勾「記住這台裝置」留到分頁關閉，勾了一直留），之後每次載入頁面都會自動讀取，詳見下面「端對端加密的限制」。**絕不**放進雲端環境、GitHub、Cloudflare、設定檔或任何檔案（包括 `.claude/settings.json`、`.claude/settings.local.json`）。
    - **指紋**（8 位小寫十六進位字元）：產生時會印出，監控畫面也會顯示；兩邊一樣，才代表公鑰和私鑰是同一對。
    - 監控畫面要在瀏覽器裡解密，需要 Chrome 133、Firefox 130、Safari 17 或更新的版本（WebCrypto 的 X25519）。
-4. **GitHub Secrets**（工具專案）：Settings → Secrets and variables → Actions，新增 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`OFFICE_INGEST_TOKEN`、`OFFICE_VIEW_TOKEN`。
+4. **GitHub Secrets**（你自己的**私人**專案）：Settings → Secrets and variables → Actions，新增 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`OFFICE_INGEST_TOKEN`、`OFFICE_VIEW_TOKEN`。公開專案預設不部署（「部署監控後台」會顯示略過），真的要從公開專案部署，另外設 repository variable `OFFICE_DEPLOY_PUBLIC` = `true`。同一個 Worker 只讓一個專案部署：每次部署都會用該專案的 secret 覆寫 INGEST_TOKEN、VIEW_TOKEN。
 5. **部署**：Actions → 部署監控後台 → Run workflow。跑完打開這次的紀錄，在「部署到 Cloudflare Workers」那一步找到 `https://ai-office.你的子網域.workers.dev`。
 6. **雲端環境**：在 claude.ai/code 開新對話的畫面，點訊息框下面的環境選單（☁）→ **New environment**，建一個專用的 `ai-office` 環境：
    - 環境變數：`OFFICE_INGEST_URL=https://ai-office.你的子網域.workers.dev/ingest`

@@ -12,6 +12,19 @@
 
 ---
 
+## v0.7.1（2026-12-08）公開專案不再部署監控後台
+
+### 1. 公開的工具專案也會部署、還會覆寫密碼
+- **問題**：v0.7.0 同步到公開專案、合併後，公開專案的「部署監控後台」也跑了，部署到同一個 Worker，並用公開專案自己的 secret 覆寫 INGEST_TOKEN、VIEW_TOKEN。
+- **怎麼發現**：合併公開專案的同步 PR 後檢查 Actions 紀錄。當時兩邊密碼相同，沒有壞掉；但之後只在私人專案換密碼，公開專案下次合併就會把舊密碼蓋回去。
+- **原因**：部署流程只看有沒有設 `CLOUDFLARE_API_TOKEN`，不分公開或私人專案。
+- **修法**：公開專案預設略過部署，Actions 摘要會寫出原因並建議刪掉沒用到的 Cloudflare secret；真的要從公開專案部署，設 repository variable `OFFICE_DEPLOY_PUBLIC` = `true`。README 的第一次設定改成把 secret 設在私人專案。
+- **改了哪些檔案**：`.github/workflows/deploy-office.yml`、`README.md`、`CHANGELOG.md`、`scripts/build_plugin.py`、`plugins/ai-office/`（重新產生）
+- **怎麼確認修好**：合併後看私人專案的部署照常成功，公開專案同步合併後部署那一步顯示略過。
+- **還要注意**：公開專案裡的 Cloudflare secret 要到 GitHub 設定頁手動刪掉（雲端對話裡的 agent 沒有權限動 secret）。
+
+---
+
 ## v0.7.0（2026-12-07）監控資料端對端加密（兩把鑰匙）、拿掉派工限制
 
 ### 1. 上傳到 Cloudflare 的監控資料是明文
