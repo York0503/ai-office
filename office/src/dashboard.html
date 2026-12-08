@@ -1,13 +1,12 @@
 <!DOCTYPE html>
-<html lang="zh-Hant">
+<html lang="zh-Hant" translate="no">
 <head>
 <meta charset="utf-8">
+<meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#17212a">
 <title>AI 辦公室</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Silkscreen&display=swap" rel="stylesheet">
+<meta name="referrer" content="no-referrer">
 <style>
 :root {
   /* 夜晚的像素辦公大樓：深石板藍底、檯燈琥珀色是老闆室，每個部門一個代表色 */
@@ -20,8 +19,9 @@
   --accent: #ffb347;
   --ok: #7bd389;
   --bad: #ff6b5b;
-  --font-body: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
-  --font-pixel: "Silkscreen", ui-monospace, monospace;
+  /* 不載入任何外部字型（CSP 只允許同源），一律用系統字型 */
+  --font-body: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+  --font-pixel: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   color-scheme: dark;
 }
@@ -166,6 +166,40 @@ svg.sprite { image-rendering: pixelated; display: block; }
 .st.idle { background: rgba(157,176,184,.15); color: var(--muted); }
 .st.ended { background: rgba(157,176,184,.15); color: var(--muted); }
 
+/* 端對端加密金鑰 */
+.keybtn { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; font-size: 13px; color: var(--muted); }
+.keybtn.bad { border-color: var(--bad); color: var(--bad); }
+.keybtn.ok b { color: var(--ok); }
+.keypanel { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 12px 14px; display: grid; gap: 10px; }
+.keypanel[hidden] { display: none; }
+.keypanel h2 { margin: 0; font-size: 15px; }
+.keypanel p { margin: 0; font-size: 13px; color: var(--muted); }
+.keyrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.keyrow input[type=password] { flex: 1 1 260px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; color: var(--ink); padding: 7px 10px; font: 14px var(--font-mono); min-width: 0; }
+.keypanel button { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+.keypanel button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 700; }
+.keyerr { color: var(--bad) !important; font-weight: 700; }
+.keylist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.keylist li { display: flex; gap: 8px; align-items: center; background: var(--panel-2); border-radius: 6px; padding: 4px 8px; }
+.keylist code { font-family: var(--font-mono); color: var(--ink); }
+.keylist .where { color: var(--muted); }
+.keylist .good { color: var(--ok); }
+.keylist button { margin-left: auto; padding: 2px 10px; font-size: 12px; }
+.notice.bad { border-color: var(--bad); color: var(--bad); border-style: solid; }
+.notice.bad b { color: var(--bad); }
+.loadmore { justify-self: center; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 14px; cursor: pointer; color: var(--muted); font-size: 13px; }
+.loadmore[hidden] { display: none; }
+#view-log { display: grid; gap: 8px; }
+.ev.undec { border-left-color: var(--bad); opacity: .75; }
+/* 免費方案每日容量 */
+.usage { font-size: 13px; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.usage[hidden] { display: none; }
+.usage b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.usage.warn { color: #ffd166; }
+.usage.warn b { color: #ffd166; }
+.usage.full { color: var(--bad); font-weight: 700; }
+.usage.full b { color: var(--bad); }
+
 @media (max-width: 520px) {
   #sessionSel { order: 3; flex-basis: 100%; max-width: none; }
   .live { margin-left: auto; }
@@ -186,6 +220,7 @@ svg.sprite { image-rendering: pixelated; display: block; }
       <span class="brand">AI OFFICE</span>
       <select id="sessionSel" aria-label="session"></select>
       <span class="live" id="live"><i></i><span id="liveTxt"></span></span>
+      <button class="keybtn" id="keyBtn" type="button" aria-controls="keyPanel"></button>
       <button class="lang" id="langBtn" type="button" aria-label="中文 / English"></button>
     </div>
     <div class="row1">
@@ -197,10 +232,26 @@ svg.sprite { image-rendering: pixelated; display: block; }
         <button role="tab" id="tab-log" aria-selected="false" data-view="log" data-i18n="tabLog"></button>
       </div>
     </div>
+    <div class="usage" id="usage" role="status" aria-live="polite" hidden></div>
   </div>
 </header>
 
 <main>
+  <!-- 私鑰只在這台瀏覽器裡用來解密，不會送到任何伺服器。故意不用 <form>：就算 JS 壞掉也不會把私鑰放進網址送出。 -->
+  <section class="keypanel" id="keyPanel" hidden aria-labelledby="keyTitle">
+    <h2 id="keyTitle" data-i18n="keyTitle"></h2>
+    <p data-i18n="keyHelp"></p>
+    <div class="keyrow">
+      <input type="password" id="keyInput" autocomplete="off" autocapitalize="off" spellcheck="false" aria-labelledby="keyTitle">
+      <button type="button" class="primary" id="keyAdd" data-i18n="keyAdd"></button>
+    </div>
+    <label class="toggle"><input type="checkbox" id="keyRemember"> <span data-i18n="keyRemember"></span></label>
+    <p id="keyMsg" role="status" aria-live="polite"></p>
+    <ul class="keylist" id="keyList"></ul>
+    <div class="keyrow"><button type="button" id="keyClear" data-i18n="keyClear"></button><button type="button" id="keyClose" data-i18n="close"></button></div>
+  </section>
+
+  <div class="notice bad" id="keyNotice" role="alert" hidden></div>
   <div class="notice" id="notice" hidden></div>
 
   <section class="view" id="view-overview">
@@ -234,18 +285,152 @@ svg.sprite { image-rendering: pixelated; display: block; }
       <button class="chip" data-f="error" aria-pressed="false" data-i18n="fError"></button>
     </div>
     <div class="log" id="log"></div>
+    <button type="button" class="loadmore" id="loadOlder" data-i18n="loadOlder" hidden></button>
   </section>
 </main>
 
 <div id="sheetRoot"></div>
 
-<script>/*__OFFICE_CONFIG__*/</script>
-<script>
+<script nonce="__CSP_NONCE__">/*__OFFICE_CONFIG__*/</script>
+<!-- 端對端解密：這一段是獨立的，office/test/interop_test.mjs 會整段抽出來在 Chromium 裡跑，請保持不依賴頁面其他部分 -->
+<script nonce="__CSP_NONCE__" id="office-crypto">
+(function () {
+  "use strict";
+  // 規格（ai-office e2e v2，非對稱；hook 端只有公鑰，私鑰只在這個瀏覽器）：
+  //   公鑰字串 "AIO-PK1-" + base64url(pub 32)；私鑰字串 "AIO-SK1-" + base64url(d 32 ‖ pub 32)，無 padding、必須是正規編碼
+  //   fp = hex(SHA-256(pub))[:8]
+  //   sid_key = HMAC-SHA256(pub, "ai-office e2e v2 sid")；sid = hex(HMAC-SHA256(sid_key, session_id))[:32]
+  //   blob = base64url(0x02 ‖ e_pk(32) ‖ nonce(12) ‖ ct ‖ tag(16))
+  //   shared = X25519(d, e_pk)；aes_key = HKDF-SHA256(shared, salt = e_pk ‖ pub, info = "ai-office e2e v2", 32)
+  //   AAD = "aio2|<sid>|<ts>"
+  const enc = new TextEncoder();
+  const subtle = (globalThis.crypto && globalThis.crypto.subtle) || null;
+  const MIN_RAW = 1 + 32 + 12 + 16;
+  const PUB_PREFIX = "AIO-PK1-", PRIV_PREFIX = "AIO-SK1-";
+  const ASCII_TRIM = /^[ \t\n\r\v\f]+|[ \t\n\r\v\f]+$/g; // 只去 ASCII 空白；U+00A0、U+3000 等不去（視為格式錯誤）
+
+  function hex(buf) {
+    const b = new Uint8Array(buf); let s = "";
+    for (let i = 0; i < b.length; i++) s += (b[i] < 16 ? "0" : "") + b[i].toString(16);
+    return s;
+  }
+  function b64urlEncode(bytes) {
+    const b = new Uint8Array(bytes); let bin = "";
+    for (let i = 0; i < b.length; i++) bin += String.fromCharCode(b[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  // base64url（無 padding）→ bytes；有其他字元或長度不可能時回傳 null
+  function b64decode(str) {
+    if (typeof str !== "string" || !/^[A-Za-z0-9_-]*$/.test(str) || str.length % 4 === 1) return null;
+    const s = str.replace(/-/g, "+").replace(/_/g, "/") + "==".slice(0, (4 - (str.length % 4)) % 4);
+    let bin;
+    try { bin = atob(s); } catch (e) { return null; }
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  // 鑰匙字串的 body：只能 [A-Za-z0-9_-]、長度剛好、解碼再編碼要一模一樣（正規編碼）
+  function strictBody(body, n) {
+    if (typeof body !== "string" || body.length !== Math.ceil(n * 4 / 3)) return null;
+    const b = b64decode(body);
+    return b && b.length === n && b64urlEncode(b) === body ? b : null;
+  }
+  function trimKey(input) { return typeof input === "string" ? input.replace(ASCII_TRIM, "") : ""; }
+  // 公鑰字串 → 32 bytes 或 null
+  function parsePubKey(input) {
+    const s = trimKey(input);
+    return s.startsWith(PUB_PREFIX) ? strictBody(s.slice(PUB_PREFIX.length), 32) : null;
+  }
+  // 私鑰字串 → { d, pub }（各 32 bytes）或 null。d 與 pub 是否相符要到 importPrivKey 才驗得了。
+  function parsePrivKey(input) {
+    const s = trimKey(input);
+    if (!s.startsWith(PRIV_PREFIX)) return null;
+    const b = strictBody(s.slice(PRIV_PREFIX.length), 64);
+    return b ? { d: b.slice(0, 32), pub: b.slice(32, 64) } : null;
+  }
+  // 看起來是不是公鑰（給畫面提示「這是公鑰，請貼私鑰」用）
+  function looksLikePubKey(input) { return trimKey(input).startsWith(PUB_PREFIX); }
+
+  async function fingerprint(pub) { return hex(await subtle.digest("SHA-256", pub)).slice(0, 8); }
+  function equalBytes(a, b) { if (a.length !== b.length) return false; let x = 0; for (let i = 0; i < a.length; i++) x |= a[i] ^ b[i]; return x === 0; }
+  const BASE_POINT = new Uint8Array(32); BASE_POINT[0] = 9;
+
+  // 這個瀏覽器的 WebCrypto 能不能做 X25519（Chrome 133+、Firefox 130+、Safari 17+）
+  async function x25519Supported() {
+    if (!subtle) return false;
+    try {
+      const kp = await subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]);
+      const bits = await subtle.deriveBits({ name: "X25519", public: kp.publicKey }, kp.privateKey, 256);
+      return bits instanceof ArrayBuffer && bits.byteLength === 32;
+    } catch (e) { return false; }
+  }
+  // { d, pub } → 不可匯出的 CryptoKey 等。會把 parsed.d 清成 0。
+  // d 與 pub 不符（X25519(d, 9) ≠ pub）時丟錯。回傳物件不含 d。
+  async function importPrivKey(parsed) {
+    if (!subtle) throw new Error("WebCrypto unavailable (needs HTTPS or localhost)");
+    if (!parsed || !(parsed.d instanceof Uint8Array) || parsed.d.length !== 32 || !(parsed.pub instanceof Uint8Array) || parsed.pub.length !== 32) throw new Error("bad key");
+    const pub = parsed.pub.slice();
+    let priv;
+    try {
+      priv = await subtle.importKey("jwk", { kty: "OKP", crv: "X25519", d: b64urlEncode(parsed.d), x: b64urlEncode(pub), ext: false }, { name: "X25519" }, false, ["deriveBits"]);
+    } finally { parsed.d.fill(0); }
+    const base = await subtle.importKey("raw", BASE_POINT, { name: "X25519" }, true, []);
+    const derived = new Uint8Array(await subtle.deriveBits({ name: "X25519", public: base }, priv, 256));
+    if (!equalBytes(derived, pub)) throw new Error("key mismatch");
+    const pubKey = await subtle.importKey("raw", pub, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const sidRaw = new Uint8Array(await subtle.sign("HMAC", pubKey, enc.encode("ai-office e2e v2 sid")));
+    const sidKey = await subtle.importKey("raw", sidRaw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    sidRaw.fill(0);
+    return { priv, pub, sidKey, fp: await fingerprint(pub) };
+  }
+  // 私鑰字串 → importPrivKey 的結果；格式錯或 d/pub 不符回傳 null
+  async function loadPrivKey(input) {
+    const p = parsePrivKey(input);
+    if (!p) return null;
+    try { return await importPrivKey(p); } catch (e) { return null; }
+  }
+  async function sidHash(keys, sessionId) {
+    const sig = await subtle.sign("HMAC", keys.sidKey, enc.encode(String(sessionId)));
+    return hex(sig).slice(0, 32);
+  }
+  // 解一筆；失敗（金鑰錯、被竄改、版本不對、不是 JSON）一律丟錯
+  async function decryptBlob(keys, sid, ts, blob) {
+    if (!Number.isSafeInteger(ts)) throw new Error("bad ts");
+    const b = b64decode(blob);
+    if (!b || b.length < MIN_RAW) throw new Error("bad blob");
+    if (b[0] !== 0x02) throw new Error("unsupported version");
+    const epk = b.slice(1, 33), nonce = b.slice(33, 45);
+    const epkKey = await subtle.importKey("raw", epk, { name: "X25519" }, true, []);
+    const shared = new Uint8Array(await subtle.deriveBits({ name: "X25519", public: epkKey }, keys.priv, 256));
+    if (shared.every(x => x === 0)) throw new Error("bad ephemeral key");
+    const ikm = await subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+    shared.fill(0);
+    const salt = new Uint8Array(64); salt.set(epk, 0); salt.set(keys.pub, 32);
+    const aes = await subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info: enc.encode("ai-office e2e v2") }, ikm, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    const aad = enc.encode("aio2|" + sid + "|" + String(ts));
+    const pt = await subtle.decrypt({ name: "AES-GCM", iv: nonce, additionalData: aad, tagLength: 128 }, aes, b.subarray(45));
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(pt));
+  }
+  // 多把私鑰逐把試；order 是建議的嘗試順序（上次成功的放前面）。全部失敗回傳 null。
+  async function decryptAny(keyList, sid, ts, blob, order) {
+    const idx = [];
+    (order || []).forEach(i => { if (i >= 0 && i < keyList.length && idx.indexOf(i) < 0) idx.push(i); });
+    for (let i = 0; i < keyList.length; i++) if (idx.indexOf(i) < 0) idx.push(i);
+    for (const i of idx) {
+      try { return { obj: await decryptBlob(keyList[i], sid, ts, blob), index: i }; } catch (e) { /* 換下一把 */ }
+    }
+    return null;
+  }
+  globalThis.OfficeCrypto = Object.freeze({ parsePubKey, parsePrivKey, looksLikePubKey, importPrivKey, loadPrivKey, fingerprint, sidHash,
+    decryptBlob, decryptAny, x25519Supported, b64decode, b64urlEncode, hex, MIN_RAW });
+})();
+</script>
+<script nonce="__CSP_NONCE__">
 (function () {
   "use strict";
   const ROSTER = window.OFFICE_ROSTER || { depts: {}, roles: [] };
   const DEMO = !!window.OFFICE_DEMO || /[?&]demo=1/.test(location.search);
-  const ROLE = {};
+  const ROLE = Object.create(null); // 角色名稱來自解密後的資料（不可信），不要讓 "__proto__"、"constructor" 之類撈到原型上的東西
   ROSTER.roles.forEach(r => { ROLE[r.slug] = r; });
   const DEPT_ORDER = ["exec", "product", "design", "eng", "ai", "platform", "qa", "content"];
 
@@ -269,7 +454,7 @@ svg.sprite { image-rendering: pixelated; display: block; }
       job: "職責", notInRoster: "不在組織表裡的 agent（例如內建的 Explore、general-purpose）。", notActive: "這一輪沒有出動。",
       nth: n => `第 ${n} 位`, status: "狀態", by: x => `由 ${x} 指派`, errs: n => `錯誤 ${n} 次`, task: "接到的任務",
       thoughts: n => `思考摘要（${n}）`, timeline: "動作紀錄", delivered: "交付給你的內容", report: "交回的成果", close: "關閉",
-      boss: "老闆", contractor: t => "外包：" + t,
+      boss: "老闆", contractor: t => "外包：" + t, unknownAgent: "未知 agent", unknownJob: "還不知道這位 agent 的類型（開工事件沒有帶 agent 名稱，也對不到派工紀錄）。",
       noEvents: "<b>還沒有收到任何事件。</b>在 Claude App 的 Code 開一個工作專案的雲端對話、交代一件事，這裡就會開始動。",
       backendErr: "<b>連不上監控後台。</b>",
       demoNotice: "<b>示範模式</b>：這是模擬的一輪工作，讓你先看畫面長怎樣。接上後台之後就會顯示真的紀錄。",
@@ -280,12 +465,35 @@ svg.sprite { image-rendering: pixelated; display: block; }
       stopFail: "這輪因錯誤中斷", notice: "通知：", sessStart: "開始對話", sessEnd: "對話結束", compact: "整理對話（壓縮）",
       handback: x => x ? `收到 ${x} 的回報` : "收到部屬的回報",
       diag: d => `診斷：紀錄檔 ${d.files_found} 個、思考 ${d.thinking_total} 段（有內容 ${d.thinking_nonempty} 段${d.thinking_redacted ? "、加密 " + d.thinking_redacted + " 段" : ""}）${d.transcript_exists === false ? "，找不到主對話紀錄檔" : ""}`,
-      hierarchyBlocked: "派工被擋（不符合階層）：",
-      taskAdd: "新增待辦：", taskDone: "完成待辦：", dispatchBlocked: n => `派工被擋：已達本輪上限 ${n} 人次`, pushBlocked: "推送被擋：",
+      taskAdd: "新增待辦：", taskDone: "完成待辦：", pushBlocked: "推送被擋：",
       // 動作 / tools
       tBash: "執行指令：", tRead: "讀檔：", tWrite: "寫檔：", tEdit: "修改：", tNb: "改筆記本：", tSearch: "上網搜尋：", tFetch: "讀網頁：",
-      sep: "：", paren: x => `（${x}）`,
+      sep: "：",
       tAgent: x => `派工給 ${x}：`, tAsk: "用按鈕問你問題", tTodo: "更新待辦清單", tFind: "找檔案：", tSkill: "使用技能：", tMcp: "使用工具：", tAny: "動作",
+      // 端對端加密 / E2E
+      keyTitle: "解密私鑰", keyHelp: "監控資料在你的電腦上就用公鑰加密，Cloudflare 只存密文。貼上 gen-keys 產生的私鑰（AIO-SK1- 開頭）：私鑰只存在這個瀏覽器、只在本機解密，不會送到任何伺服器。換過鑰匙的話可以加多把私鑰。",
+      keyAdd: "加入私鑰", keyRemember: "記住這台裝置（勾了會一直存在這個瀏覽器的 localStorage，直到按「清除所有私鑰」；不勾也會暫存在這個瀏覽器的 sessionStorage，直到關掉這個分頁）", keyClear: "清除所有私鑰",
+      keyBadFormat: "私鑰格式錯誤：要是 AIO-SK1- 開頭、後面 86 個字元的私鑰（gen-keys 印出來的那一串）。", keyDup: "這把私鑰已經加過了。",
+      keyIsPub: "這是公鑰，請貼私鑰（AIO-SK1- 開頭）。公鑰是給 hooks 加密用的，解不開資料。",
+      keyMismatch: "金鑰錯誤：這把私鑰的內容前後對不起來（可能複製不完整或被改過），請重新複製 gen-keys 印出的私鑰。",
+      keyAdded: fp => `已加入私鑰（指紋 ${fp}）。`, keyCleared: "已清除這台瀏覽器裡的所有私鑰。", keySession: "只在這個分頁", keyLocal: "記在這台裝置", keyRemove: "移除", keyGood: "解得開", keyFp: "指紋",
+      keyBtnNone: "設定私鑰", keyBtn: "私鑰", keyBtnBad: "金鑰錯誤",
+      keyNoCrypto: "這個瀏覽器不能用 WebCrypto（需要 HTTPS），無法解密。", keyNoCryptoHtml: "<b>無法解密：</b>這個瀏覽器不能用 WebCrypto（需要 HTTPS 或 localhost）。",
+      keyNoX25519: "這個瀏覽器不支援 X25519 解密，請改用 Chrome 133+、Firefox 130+ 或 Safari 17+。",
+      keyNoX25519Html: "<b>無法解密：</b>這個瀏覽器不支援 X25519 解密，請改用 Chrome 133+、Firefox 130+ 或 Safari 17+。",
+      needKey: "<b>請先輸入解密私鑰。</b>監控資料是端對端加密的，沒有私鑰就看不到內容。", needKeyShort: "<b>請先輸入解密私鑰</b>，才看得到對話內容。",
+      badKey: "<b>金鑰錯誤：</b>目前的私鑰都解不開這些資料。請確認貼的是和 hooks 公鑰同一組的私鑰（換過鑰匙的話，舊資料要用舊私鑰）。",
+      someUndec: n => `有 ${n} 筆紀錄無法解密（可能是用別組鑰匙加密的，或資料損壞），已標示為「無法解密」。`,
+      undec: "無法解密（私鑰不對或資料損壞）", cardBadKey: "金鑰錯誤：這個對話解不開",
+      ovRoundDispatch: n => `本輪派工 ${n} 人次`, ovUndec: n => `${n} 筆無法解密`,
+      sRoundDispatch: "本輪派工人次", sTimes: "", sRoundDispatchTip: "從你最後一次交代事情之後，派出 agent 的次數（含部屬再往下派的）",
+      loadOlder: "載入更早的紀錄",
+      badEv: "無法顯示（這筆紀錄的資料格式不對）", sBad: "無法顯示", ovBad: n => `${n} 筆無法顯示`,
+      usageNormal: (x, y) => `今天已用 ${x} / 上限 ${y} 筆`, usageWarn: p => `今天容量已用 ${p}%，快滿了`,
+      usageFull: "今天容量已滿，新紀錄暫停記錄，agent 可能仍在工作", usageCount: (x, y) => `（${x} / ${y} 筆）`,
+      usageLimited: t => `今天最近一次超過上限：${t}`, usageWriteErr: t => `寫入失敗（可能是 Cloudflare 免費方案額度或儲存已滿）：${t}`,
+      usageTip: (d, e, me, b, mb) => `${d}（UTC）筆數 ${e} / ${me}、字元數 ${b} / ${mb}`,
+      ovEvents: n => `${n} 筆紀錄`, retention: d => d > 0 ? `紀錄保留 ${d} 天` : "紀錄永久保留", retentionTip: "監控後台目前生效的保留天數（Worker 的 RETENTION_DAYS）",
     },
     en: {
       tabOverview: "Overview", ovSessions: "Active chats", ovWorking: "Agents working", ovWaiting: "Waiting for you",
@@ -305,7 +513,7 @@ svg.sprite { image-rendering: pixelated; display: block; }
       job: "Role", notInRoster: "Not in the org chart (for example the built-in Explore or general-purpose agents).", notActive: "Not active this round.",
       nth: n => `#${n}`, status: "Status", by: x => `assigned by ${x}`, errs: n => n === 1 ? "1 error" : `${n} errors`, task: "Task",
       thoughts: n => `Thinking summaries (${n})`, timeline: "Activity", delivered: "Delivered to you", report: "Report", close: "Close",
-      boss: "Boss", contractor: t => "Contractor: " + t,
+      boss: "Boss", contractor: t => "Contractor: " + t, unknownAgent: "Unknown agent", unknownJob: "This agent's type is not known yet (its start event carries no agent name and matches no dispatch).",
       noEvents: "<b>No events yet.</b> Open a cloud session on your work repo in the Claude app (Code tab) and give it a task.",
       backendErr: "<b>Can't reach the monitor backend.</b> ",
       demoNotice: "<b>Demo mode</b>: a simulated round so you can see what the screen looks like. Connect the backend to see real activity.",
@@ -315,26 +523,50 @@ svg.sprite { image-rendering: pixelated; display: block; }
       stopFail: "Round stopped by an error", notice: "Notice: ", sessStart: "Session started", sessEnd: "Session ended", compact: "Compacting conversation",
       handback: x => x ? `Report from ${x}` : "Report from a subagent",
       diag: d => `Diagnostics: ${d.files_found} transcript file(s), ${d.thinking_total} thinking block(s) (${d.thinking_nonempty} with text${d.thinking_redacted ? ", " + d.thinking_redacted + " redacted" : ""})${d.transcript_exists === false ? ", main transcript not found" : ""}`,
-      hierarchyBlocked: "Dispatch blocked (hierarchy): ",
-      taskAdd: "Task added: ", taskDone: "Task done: ", dispatchBlocked: n => `Dispatch blocked: round limit of ${n} reached`, pushBlocked: "Push blocked: ",
+      taskAdd: "Task added: ", taskDone: "Task done: ", pushBlocked: "Push blocked: ",
       tBash: "Run: ", tRead: "Read: ", tWrite: "Write: ", tEdit: "Edit: ", tNb: "Edit notebook: ", tSearch: "Search web: ", tFetch: "Fetch: ",
-      sep: ": ", paren: x => ` (${x})`,
+      sep: ": ",
       tAgent: x => `Dispatch to ${x}: `, tAsk: "Asking you with buttons", tTodo: "Updating to-dos", tFind: "Find files: ", tSkill: "Use skill: ", tMcp: "Use tool: ", tAny: "Action",
+      keyTitle: "Private key", keyHelp: "Monitor data is encrypted with your public key on your computer; Cloudflare only stores ciphertext. Paste the private key from gen-keys (starts with AIO-SK1-). It stays in this browser and is only used to decrypt locally; it is never sent to any server. After a key rotation you can add several private keys.",
+      keyAdd: "Add private key", keyRemember: "Remember on this device (checked: kept in this browser's localStorage until you clear the keys; unchecked: still kept in this browser's sessionStorage until this tab closes)", keyClear: "Clear all private keys",
+      keyBadFormat: "Invalid private key: it must start with AIO-SK1- followed by 86 characters (the line gen-keys prints).", keyDup: "That private key is already added.",
+      keyIsPub: "That is the public key. Paste the private key (starts with AIO-SK1-); the public key is for the hooks and cannot decrypt.",
+      keyMismatch: "Wrong key (金鑰錯誤): this private key is inconsistent (incomplete copy or modified). Copy the private key from gen-keys again.",
+      keyAdded: fp => `Private key added (fingerprint ${fp}).`, keyCleared: "All private keys removed from this browser.", keySession: "This tab only", keyLocal: "Remembered", keyRemove: "Remove", keyGood: "works", keyFp: "fingerprint",
+      keyBtnNone: "Set private key", keyBtn: "Keys", keyBtnBad: "Wrong key",
+      keyNoCrypto: "WebCrypto is unavailable in this browser (needs HTTPS), cannot decrypt.", keyNoCryptoHtml: "<b>Cannot decrypt:</b> WebCrypto is unavailable (needs HTTPS or localhost).",
+      keyNoX25519: "This browser does not support X25519 decryption. Use Chrome 133+, Firefox 130+ or Safari 17+.",
+      keyNoX25519Html: "<b>Cannot decrypt:</b> this browser does not support X25519 decryption. Use Chrome 133+, Firefox 130+ or Safari 17+.",
+      needKey: "<b>Enter your private key first.</b> Monitor data is end-to-end encrypted.", needKeyShort: "<b>Enter your private key</b> to see the chats.",
+      badKey: "<b>Wrong key (金鑰錯誤):</b> none of your private keys can decrypt this data. Make sure it pairs with the public key the hooks use (after rotation, old data needs the old private key).",
+      someUndec: n => `${n} record(s) could not be decrypted (another key pair, or corrupted) and are marked as such.`,
+      undec: "Cannot decrypt (wrong private key or corrupted)", cardBadKey: "Wrong key: cannot decrypt this chat",
+      ovRoundDispatch: n => `${n} dispatch(es) this round`, ovUndec: n => `${n} undecryptable`,
+      sRoundDispatch: "Dispatches this round", sTimes: "", sRoundDispatchTip: "Agents dispatched since your last request (including sub-dispatches)",
+      loadOlder: "Load older entries",
+      badEv: "Cannot display (this record has an invalid format)", sBad: "Undisplayable", ovBad: n => `${n} undisplayable`,
+      usageNormal: (x, y) => `Today: ${x} / ${y} records`, usageWarn: p => `Today's quota is ${p}% used, almost full`,
+      usageFull: "Today's quota is full: new records are not being saved (agents may still be working)", usageCount: (x, y) => ` (${x} / ${y} records)`,
+      usageLimited: t => `Last over the daily limit: ${t}`, usageWriteErr: t => `Write failed (Cloudflare free-plan quota or storage may be full): ${t}`,
+      usageTip: (d, e, me, b, mb) => `${d} (UTC) records ${e} / ${me}, characters ${b} / ${mb}`,
+      ovEvents: n => n === 1 ? "1 entry" : `${n} entries`, retention: d => d > 0 ? (d === 1 ? "Kept 1 day" : `Kept ${d} days`) : "Kept forever", retentionTip: "Retention currently in effect on the monitor backend (Worker RETENTION_DAYS)",
     },
   };
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
   let LANG = store("office_lang") || ((navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en");
-  if (!I18N[LANG]) LANG = "zh";
+  if (!Object.prototype.hasOwnProperty.call(I18N, LANG)) LANG = "zh";
   let T = I18N[LANG];
   function applyStatic() {
     document.documentElement.lang = LANG === "zh" ? "zh-Hant" : "en";
     document.querySelectorAll("[data-i18n]").forEach(el => { el.textContent = T[el.dataset.i18n]; });
     $("#logSearch").placeholder = T.search;
+    $("#keyInput").placeholder = "AIO-SK1-…";
     $("#langBtn").innerHTML = LANG === "zh" ? "<b>中</b> / EN" : "中 / <b>EN</b>";
   }
 
   // ---------- 小工具 ----------
   const $ = s => document.querySelector(s);
+  const own = (o, k) => (o && typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k)) ? o[k] : undefined;
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const short = (s, n) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
   const base = p => String(p || "").split("/").pop();
@@ -342,7 +574,9 @@ svg.sprite { image-rendering: pixelated; display: block; }
   const hhmmss = ts => new Date(ts || Date.now()).toTimeString().slice(0, 8);
   const roleOf = type => (type && ROLE[type]) ? ROLE[type] : null;
   const nameOf = r => r ? (LANG === "en" ? (r.en || r.zh) : r.zh) : "";
-  const roleName = type => type === "boss" || !type ? T.boss : (roleOf(type) ? nameOf(roleOf(type)) : T.contractor(type));
+  // 還不知道類型的 agent 用這個內部記號（不是合法的 agent 名稱，跟資料裡任何 agent_type 都不會撞），畫面顯示「未知 agent」
+  const UNKNOWN = "?";
+  const roleName = type => type === "boss" || !type ? T.boss : type === UNKNOWN ? T.unknownAgent : (roleOf(type) ? nameOf(roleOf(type)) : T.contractor(type));
   const deptName = d => d ? (LANG === "en" ? (d.name_en || d.name) : d.name) : T.contract;
   const CONTRACT = { name: "外包", name_en: "Contractors", color: "#9db0b8" };
   const deptOf = r => r ? (ROSTER.depts[r.dept] || CONTRACT) : CONTRACT;
@@ -352,7 +586,7 @@ svg.sprite { image-rendering: pixelated; display: block; }
   function hash(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
   const HAIRS = ["#3a2a22", "#1b1b1b", "#6b4423", "#b9905a", "#8e3b2f", "#4a4a5a"];
   const SKINS = ["#f2c9a0", "#e0ac80", "#c68a5e", "#f5d5b5"];
-  const spriteCache = {};
+  const spriteCache = Object.create(null);
   function sprite(type, size) {
     const key = type + "|" + size;
     if (spriteCache[key]) return spriteCache[key];
@@ -396,15 +630,42 @@ svg.sprite { image-rendering: pixelated; display: block; }
   // ---------- 事件 → 狀態 ----------
   let EVENTS = [];
   let S = null;
-  function newState() { return { rounds: [], inst: {}, pending: [], counters: { dispatch: 0, tools: 0, errors: 0 } }; }
+  // inst / types 的 key 是 agent_id（解密後的資料，不可信）："__proto__"、"constructor"、"toString" 都可能出現，
+  // 所以 inst 用沒有原型的物件、types 用 Map。types：agent_id → 已知類型（任何帶 agent_type 的事件都算），可以從外面帶舊的記憶進來。
+  // hidden：要隱藏的 Claude Code 內部 agent（提示建議、/btw 之類）的 agent_id，見 internalAgents()
+  function newState(types) { return { rounds: [], inst: Object.create(null), types: new Map(types || []), hidden: new Set(), pending: [], counters: { dispatch: 0, tools: 0, errors: 0 }, bad: 0 }; }
+  const validType = t => typeof t === "string" && t !== "" && t !== UNKNOWN;
+  // 先把整批事件掃一遍記下 agent_id → 類型，這樣比 SubagentStart 先處理的事件（例如 SubagentStop 沒帶 agent_type）也能用對的類型
+  function learnTypes(evs, map) {
+    for (const e of evs) if (e && typeof e.agent_id === "string" && e.agent_id && validType(e.agent_type) && !map.has(e.agent_id)) map.set(e.agent_id, e.agent_type);
+    return map;
+  }
+  // Claude Code 內部 agent：沒有 SubagentStart、SubagentStop 沒帶類型（agent_type 是空字串或沒有），
+  // 而且從任何來源都查不到類型（同 agent_id 的其他事件、types 記憶〔含總覽視窗記得的〕）。這種 agent 不顯示、不計數、不進紀錄。
+  // 派工的 pending 配對只會發生在 SubagentStart，所以「沒有 SubagentStart」就不可能從派工配對知道類型。
+  // 之後若收到帶類型的事件（types 有了），下次重算就會照常顯示。
+  function internalAgents(evs, types) {
+    const started = new Set(), emptyStop = new Set(), out = new Set();
+    for (const e of evs) {
+      if (!e || typeof e.agent_id !== "string" || !e.agent_id) continue;
+      if (e.hook_event_name === "SubagentStart") started.add(e.agent_id);
+      else if (e.hook_event_name === "SubagentStop" && !validType(e.agent_type)) emptyStop.add(e.agent_id);
+    }
+    for (const id of emptyStop) if (!started.has(id) && !(types && types.has(id))) out.add(id);
+    return out;
+  }
+  const hiddenAgentOf = (e, hidden) => typeof e.agent_id === "string" && e.agent_id !== "" && hidden.has(e.agent_id);
   function curRound() {
     if (!S.rounds.length) S.rounds.push({ idx: 1, prompt: "", start: EVENTS.length ? EVENTS[0].ts : Date.now(), end: null, keys: new Set(["main"]) });
     return S.rounds[S.rounds.length - 1];
   }
   function inst(key, type) {
+    if (!validType(type)) type = null;
+    if (type && key !== "main" && !S.types.has(key)) S.types.set(key, type);
+    const known = type || (key === "main" ? "boss" : S.types.get(key)) || null;
     let x = S.inst[key];
-    if (!x) x = S.inst[key] = { key, type: type || (key === "main" ? "boss" : "unknown"), status: "idle", action: "", parent: null, task: "", prompt: "", report: "", thoughts: [], timeline: [], errors: 0, start: null, end: null };
-    else if (type && x.type === "unknown") x.type = type;
+    if (!x) x = S.inst[key] = { key, type: known || UNKNOWN, status: "idle", action: "", parent: null, task: "", prompt: "", report: "", thoughts: [], timeline: [], errors: 0, start: null, end: null };
+    else if (known && x.type === UNKNOWN) x.type = known; // 之後才知道類型：回頭更正（紀錄頁用 e._key 對回來，所以舊事件也會跟著變）
     curRound().keys.add(key);
     return x;
   }
@@ -415,17 +676,19 @@ svg.sprite { image-rendering: pixelated; display: block; }
 
   function apply(e) {
     const ev = e.hook_event_name, ts = e.ts || Date.now();
-    e._cat = "other";
+    e._cat = "other"; e._hidden = false;
+    if (S.hidden.size && hiddenAgentOf(e, S.hidden)) { e._hidden = true; e._cat = "hidden"; return; }
+    if (e._undec) { e._who = "boss"; e._what = T.undec; e._cat = "error"; return; }
     if (ev === "UserPromptSubmit" && !e.agent_id && isSystemPrompt(e.prompt)) {
       // 部屬交回結果、背景通知：不是使用者的新指令，不開新的一輪
       const p = String(e.prompt || "");
       const m = p.match(/from="([^"]+)"/);
-      let k = m ? (S.inst[m[1]] ? m[1] : Object.keys(S.inst).find(z => z.indexOf(m[1]) >= 0 || m[1].indexOf(z) >= 0)) : null;
+      let k = m ? (Object.prototype.hasOwnProperty.call(S.inst, m[1]) ? m[1] : Object.keys(S.inst).find(z => z.indexOf(m[1]) >= 0 || m[1].indexOf(z) >= 0)) : null;
       const x = k ? S.inst[k] : null;
       if (x) { if (x.status !== "error") x.status = "done"; x.end = x.end || ts; x.action = T.reported; if (!x.report) x.report = cleanSystem(p); }
       const who = x ? roleName(x.type) : "";
       push(inst("main", "boss"), ts, "", T.handback(who));
-      e._who = x ? x.type : "boss"; e._what = T.handback(who) + T.sep + short(cleanSystem(p), 100); e._cat = "report"; return;
+      e._who = x ? x.type : "boss"; e._key = x ? x.key : "main"; e._what = T.handback(who) + T.sep + short(cleanSystem(p), 100); e._cat = "report"; return;
     }
     if (ev === "Diag") {
       e._who = "boss"; e._what = T.diag(e); e._cat = "think"; return;
@@ -439,7 +702,7 @@ svg.sprite { image-rendering: pixelated; display: block; }
     if (ev === "PreToolUse") {
       const x = inst(keyOf(e), e.agent_type); x.status = "working"; x.action = describeTool(e); if (!x.start) x.start = ts;
       push(x, ts, "", x.action); S.counters.tools++;
-      e._who = x.type; e._what = x.action; e._cat = "tool";
+      e._who = x.type; e._key = x.key; e._what = x.action; e._cat = "tool";
       if (e.tool_name === "Agent" || e.tool_name === "Task") {
         const i = e.tool_input || {};
         S.pending.push({ parent: x.key, type: i.subagent_type || "general-purpose", desc: i.description || "", prompt: i.prompt || "", used: false });
@@ -449,50 +712,48 @@ svg.sprite { image-rendering: pixelated; display: block; }
       return;
     }
     if (ev === "SubagentStart") {
-      const x = inst(e.agent_id || ("anon-" + ts), e.agent_type); x.status = "working"; x.start = ts;
-      const p = S.pending.find(p => !p.used && p.type === e.agent_type) || S.pending.find(p => !p.used);
-      if (p) { p.used = true; x.parent = p.parent; x.task = p.desc; x.prompt = p.prompt; }
-      x.action = x.task ? T.gotTask + short(x.task, 40) : T.started;
+      const x = inst(e.agent_id || ("anon-" + ts), e.agent_type);
+      const stopped = x.end != null && x.end >= ts; // SubagentStop 比 SubagentStart 先進資料庫（hooks 是各自送的）：已經交回就不要再變回工作中
+      if (!stopped) x.status = "working";
+      x.start = x.start == null || ts < x.start ? ts : x.start;
+      const p = S.pending.find(p => !p.used && p.type === x.type) || S.pending.find(p => !p.used);
+      if (p) {
+        p.used = true; x.parent = p.parent; x.task = p.desc; x.prompt = p.prompt;
+        if (x.type === UNKNOWN && validType(p.type)) { x.type = p.type; if (e.agent_id) S.types.set(e.agent_id, p.type); } // SubagentStart 沒帶類型時，用派工時指定的類型
+      }
+      if (!stopped) x.action = x.task ? T.gotTask + short(x.task, 40) : T.started;
       push(x, ts, "", T.started + (x.task ? T.sep + x.task : ""));
-      const parentName = x.parent ? roleName(S.inst[x.parent] && S.inst[x.parent].type) : "";
-      e._who = x.type; e._what = T.started + (parentName ? T.assignedBy(parentName) : "") + (x.task ? T.sep + short(x.task, 60) : ""); e._cat = "dispatch";
+      const parentName = x.parent ? roleName(S.inst[x.parent] ? S.inst[x.parent].type : null) : "";
+      e._who = x.type; e._key = x.key; e._what = T.started + (parentName ? T.assignedBy(parentName) : "") + (x.task ? T.sep + short(x.task, 60) : ""); e._cat = "dispatch";
       return;
     }
     if (ev === "PostToolUse") {
       const x = inst(keyOf(e), e.agent_type); if (x.status === "waiting") x.status = "working";
-      e._who = x.type; e._what = T.doneTool + describeTool(e); e._cat = "tool"; return;
+      e._who = x.type; e._key = x.key; e._what = T.doneTool + describeTool(e); e._cat = "tool"; return;
     }
     if (ev === "PostToolUseFailure") {
       const x = inst(keyOf(e), e.agent_type); x.errors++; S.counters.errors++;
       const msg = typeof e.error === "string" ? e.error : JSON.stringify(e.error || e.tool_response || "");
       push(x, ts, "er", T.failTool + describeTool(e) + "｜" + short(msg, 80));
-      e._who = x.type; e._what = T.failTool + describeTool(e); e._cat = "error"; return;
+      e._who = x.type; e._key = x.key; e._what = T.failTool + describeTool(e); e._cat = "error"; return;
     }
     if (ev === "SubagentStop") {
       const x = inst(e.agent_id || "main", e.agent_type); x.status = "done"; x.end = ts; x.action = T.reported;
       x.report = e.last_assistant_message || x.report;
       push(x, ts, "", T.reported);
-      e._who = x.type; e._what = T.reportX + short(x.report, 100); e._cat = "report"; return;
+      e._who = x.type; e._key = x.key; e._what = T.reportX + short(x.report, 100); e._cat = "report"; return;
     }
     if (ev === "Thinking") {
       let k = e.agent_id || "main";
       if (!S.inst[k]) { const m = Object.keys(S.inst).find(z => z.indexOf(k) >= 0 || k.indexOf(z) >= 0); if (m) k = m; }
       const x = inst(k, null); x.thoughts.push({ ts, text: e.text || "" });
       push(x, ts, "th", T.thinking + short(e.text, 90));
-      e._who = x.type; e._what = T.thinking + short(e.text, 120); e._cat = "think"; return;
-    }
-    if (ev === "DispatchBlocked") {
-      const x = inst(keyOf(e), e.agent_type); S.counters.errors++;
-      const i = e.tool_input || {};
-      const p = [...S.pending].reverse().find(p => !p.used && p.type === i.subagent_type); if (p) p.used = true;
-      const msg = e.block_kind === "hierarchy" ? T.hierarchyBlocked + short(e.reason, 80) : T.dispatchBlocked(e.limit) + (i.subagent_type ? T.paren(roleName(i.subagent_type)) : "");
-      push(x, ts, "er", msg);
-      e._who = x.type; e._what = msg; e._cat = "error"; return;
+      e._who = x.type; e._key = x.key; e._what = T.thinking + short(e.text, 120); e._cat = "think"; return;
     }
     if (ev === "PushBlocked") {
       const x = inst(keyOf(e), e.agent_type); S.counters.errors++;
       push(x, ts, "er", T.pushBlocked + short(e.reason, 80));
-      e._who = x.type; e._what = T.pushBlocked + short(e.reason, 120); e._cat = "error"; return;
+      e._who = x.type; e._key = x.key; e._what = T.pushBlocked + short(e.reason, 120); e._cat = "error"; return;
     }
     if (ev === "Stop") {
       const b = inst("main", "boss"); b.status = "done"; b.action = T.delivered2; b.report = e.last_assistant_message || ""; b.end = ts;
@@ -505,13 +766,27 @@ svg.sprite { image-rendering: pixelated; display: block; }
     }
     if (ev === "Notification") {
       const x = inst(keyOf(e), e.agent_type); if (/permission|權限|waiting|等待/i.test(e.message || "")) x.status = "waiting";
-      e._who = x.type; e._what = T.notice + short(e.message, 100); return;
+      e._who = x.type; e._key = x.key; e._what = T.notice + short(e.message, 100); return;
     }
     const names = { SessionStart: T.sessStart, SessionEnd: T.sessEnd, PreCompact: T.compact,
       TaskCreated: T.taskAdd + short(e.task_subject, 40), TaskCompleted: T.taskDone + short(e.task_subject, 40) };
-    e._who = e.agent_type || "boss"; e._what = names[ev] || ev || "event";
+    const aid = typeof e.agent_id === "string" && e.agent_id ? e.agent_id : null;
+    e._who = aid ? (S.types.get(aid) || (validType(e.agent_type) ? e.agent_type : UNKNOWN)) : (validType(e.agent_type) ? e.agent_type : "boss");
+    e._key = aid && S.inst[aid] ? aid : (aid ? null : "main");
+    e._what = own(names, ev) || (typeof ev === "string" && ev) || "event";
   }
-  function rebuild() { S = newState(); EVENTS.forEach(apply); }
+  // 一筆事件處理出錯（解密後資料不可信，格式可能怪到程式沒想到）：那筆標成「無法顯示」並計數，其他照常
+  function applySafe(e) {
+    try { apply(e); } catch (err) {
+      e._bad = true; e._hidden = false; e._cat = "error"; e._who = "boss"; e._key = null; e._what = T.badEv; S.bad++;
+    }
+  }
+  // 事件屬於哪個 agent：有 _key 就用那個 agent 目前的類型（之後才知道類型時會跟著更正），否則用處理當下的 _who
+  const whoOf = e => (e._key && S.inst[e._key] ? S.inst[e._key].type : e._who) || "boss";
+  function rebuild() {
+    const w = SESSION ? OV_WIN.get(SESSION) : null; // 總覽視窗記得的類型也拿來用（對話頁只載最近 24 小時，SubagentStart 可能不在裡面）
+    S = newState(w && w.types); learnTypes(EVENTS, S.types); S.hidden = internalAgents(EVENTS, S.types); EVENTS.forEach(applySafe);
+  }
 
   // ---------- 畫面 ----------
   let selRound = null, view = "overview", logFilter = "all", openKey = null;
@@ -531,11 +806,13 @@ svg.sprite { image-rendering: pixelated; display: block; }
     const n = r ? [...r.keys].filter(k => k !== "main").length : 0;
     const dtxt = dur >= 60 ? Math.floor(dur / 60) + T.min + (dur % 60) + T.sec : dur + T.sec;
     $("#stats").innerHTML =
-      `<span class="stat">${T.sActive}<b>${n}</b>${T.sPeople}</span>` +
+      `<span class="stat" id="statActive" data-n="${n}">${T.sActive}<b>${n}</b>${T.sPeople}</span>` +
       `<span class="stat">${T.sDispatch}<b>${S.counters.dispatch}</b></span>` +
       `<span class="stat">${T.sTools}<b>${S.counters.tools}</b></span>` +
       `<span class="stat ${S.counters.errors ? "bad" : ""}">${T.sErrors}<b>${S.counters.errors}</b></span>` +
-      `<span class="stat">${T.sTime}<b>${dtxt}</b></span>`;
+      `<span class="stat">${T.sTime}<b>${dtxt}</b></span>` +
+      (S.bad ? `<span class="stat bad" id="statBad" data-n="${S.bad}">${esc(T.sBad)}<b>${S.bad}</b></span>` : "") +
+      `<span class="stat" id="roundDispatch" title="${esc(T.sRoundDispatchTip)}">${T.sRoundDispatch}<b>${roundDispatchOf(EVENTS.filter(e => !e._hidden))}</b>${T.sTimes}</span>`;
   }
 
   function tileHTML(type, round) {
@@ -565,7 +842,7 @@ svg.sprite { image-rendering: pixelated; display: block; }
       if (only) members = members.filter(m => usedTypes.has(m.slug));
       if (!members.length) continue;
       const working = members.filter(m => ["working", "waiting"].includes(statusOfType(m.slug, r).st)).length;
-      const groups = {};
+      const groups = Object.create(null);
       members.forEach(m => { const g = m.team || ""; (groups[g] = groups[g] || { label: LANG === "en" ? (m.team_en || m.team) : m.team, items: [] }).items.push(m); });
       let inner = "";
       Object.keys(groups).sort((a, b) => (a === "" ? -1 : b === "" ? 1 : 0)).forEach(g => {
@@ -574,20 +851,21 @@ svg.sprite { image-rendering: pixelated; display: block; }
       });
       html += `<section class="room ${d === "exec" ? "exec" : ""}" style="--c:${dep.color}"><div class="room-head"><h2>${esc(deptName(dep))}</h2><span>${working ? T.working(working) : T.people(members.length)}</span></div>${inner}</section>`;
     }
-    const contractors = [...usedTypes].filter(t => t !== "boss" && !ROLE[t]);
+    const contractors = [...usedTypes].filter(t => t !== "boss" && t !== UNKNOWN && !ROLE[t]);
     if (contractors.length) html += `<section class="room" style="--c:${CONTRACT.color}"><div class="room-head"><h2>${T.contract}</h2><span>${T.contractSub}</span></div><div class="tiles">${contractors.map(t => tileHTML(t, r)).join("")}</div></section>`;
+    if (usedTypes.has(UNKNOWN)) html += `<section class="room" data-room="unknown" style="--c:${CONTRACT.color}"><div class="room-head"><h2>${esc(T.unknownAgent)}</h2></div><div class="tiles">${tileHTML(UNKNOWN, r)}</div></section>`;
     $("#rooms").innerHTML = html;
   }
 
   function renderTree() {
     const r = roundShown();
     if (!r) { $("#tree").innerHTML = `<p class="notice">${T.noTree}</p>`; return; }
-    const kids = {};
+    const kids = Object.create(null);
     [...r.keys].filter(k => S.inst[k]).forEach(k => { const p = S.inst[k].parent || (k === "main" ? null : "main"); if (p) (kids[p] = kids[p] || []).push(k); });
     function node(k, depth) {
       const x = S.inst[k]; if (!x || depth > 8) return "";
       const ch = (kids[k] || []).sort((a, b) => (S.inst[a].start || 0) - (S.inst[b].start || 0));
-      return `<li><button class="node" style="--c:${colorOfType(x.type)}" data-key="${esc(k)}">${sprite(x.type, 22)}<span class="t"><b>${esc(roleName(x.type))} <span class="st ${x.status}">${T.st[x.status] || x.status}</span></b><span>${esc(short(x.task || x.action, 60))}</span></span></button>${ch.length ? `<ul>${ch.map(c => node(c, depth + 1)).join("")}</ul>` : ""}</li>`;
+      return `<li><button class="node" style="--c:${colorOfType(x.type)}" data-key="${esc(k)}">${sprite(x.type, 22)}<span class="t"><b>${esc(roleName(x.type))} <span class="st ${esc(x.status)}">${esc(own(T.st, x.status) || x.status)}</span></b><span>${esc(short(x.task || x.action, 60))}</span></span></button>${ch.length ? `<ul>${ch.map(c => node(c, depth + 1)).join("")}</ul>` : ""}</li>`;
     }
     $("#tree").innerHTML = `<ul>${node("main", 0)}</ul>`;
   }
@@ -597,11 +875,12 @@ svg.sprite { image-rendering: pixelated; display: block; }
     const rows = [];
     for (let i = EVENTS.length - 1; i >= 0 && rows.length < 400; i--) {
       const e = EVENTS[i];
+      if (e._hidden) continue;
       if (logFilter !== "all" && e._cat !== logFilter) continue;
-      const who = roleName(e._who === "boss" ? "boss" : e._who);
+      const who = roleName(whoOf(e));
       if (q && (who + " " + (e._what || "") + " " + JSON.stringify(e.tool_input || "")).toLowerCase().indexOf(q) < 0) continue;
       const detail = Object.assign({}, e); Object.keys(detail).forEach(k => { if (k[0] === "_") delete detail[k]; });
-      rows.push(`<details class="ev ${e._cat === "error" ? "err" : ""}" style="--c:${colorOfType(e._who || "boss")}"><summary><time>${hhmmss(e.ts)}</time>${sprite(e._who || "boss", 20)}<span class="what"><b>${esc(who)}</b>${esc(e._what || e.hook_event_name)}</span></summary><pre>${esc(JSON.stringify(detail, null, 2))}</pre></details>`);
+      rows.push(`<details class="ev ${e._undec ? "undec" : e._bad ? "err bad" : e._cat === "error" ? "err" : ""}" style="--c:${colorOfType(whoOf(e))}"><summary><time>${hhmmss(e.ts)}</time>${sprite(whoOf(e), 20)}<span class="what"><b>${esc(who)}</b>${esc(e._what || e.hook_event_name)}</span></summary><pre>${esc(JSON.stringify(detail, null, 2))}</pre></details>`);
     }
     $("#log").innerHTML = rows.join("") || `<p class="notice">${T.noLog}</p>`;
   }
@@ -613,11 +892,11 @@ svg.sprite { image-rendering: pixelated; display: block; }
     if (!type && xs[0]) type = xs[0].type;
     const role = type === "boss" ? ROLE.boss : roleOf(type);
     const dep = type === "boss" ? ROSTER.depts.exec : deptOf(role);
-    const job = role ? (LANG === "en" ? (role.job_en || role.job) : role.job) : T.notInRoster;
+    const job = role ? (LANG === "en" ? (role.job_en || role.job) : role.job) : type === UNKNOWN ? T.unknownJob : T.notInRoster;
     let body = `<div class="box"><h4>${T.job}</h4><p>${esc(job)}</p></div>`;
     if (!xs.length) body += `<div class="box"><p>${T.notActive}</p></div>`;
     xs.forEach((x, n) => {
-      const parent = x.parent ? roleName(S.inst[x.parent] && S.inst[x.parent].type) : (x.key === "main" ? "" : T.boss);
+      const parent = x.parent ? roleName(S.inst[x.parent] ? S.inst[x.parent].type : null) : (x.key === "main" ? "" : T.boss);
       body += `<div class="inst">${xs.length > 1 ? `<b>${T.nth(n + 1)}</b>` : ""}
         <div class="box"><h4>${T.status}</h4><p><span class="st ${x.status}">${T.st[x.status] || x.status}</span>${parent ? "　" + esc(T.by(parent)) : ""}${x.errors ? "　" + T.errs(x.errors) : ""}</p></div>
         ${x.task || x.prompt ? `<div class="box"><h4>${T.task}</h4><p>${esc(x.task)}${x.prompt && x.prompt !== x.task ? "\n\n" + esc(short(x.prompt, 1200)) : ""}</p></div>` : ""}
@@ -626,7 +905,7 @@ svg.sprite { image-rendering: pixelated; display: block; }
         ${x.report ? `<div class="box"><h4>${x.key === "main" ? T.delivered : T.report}</h4><p>${esc(short(x.report, 4000))}</p></div>` : ""}
       </div>`;
     });
-    const sub = deptName(dep) + (role && role.team ? "・" + (LANG === "en" ? (role.team_en || role.team) : role.team) : "");
+    const sub = (type === UNKNOWN ? "" : deptName(dep)) + (role && role.team ? "・" + (LANG === "en" ? (role.team_en || role.team) : role.team) : "");
     $("#sheetRoot").innerHTML = `<div class="scrim" data-close="1"></div><aside class="sheet" role="dialog" aria-modal="true" aria-label="${esc(roleName(type))}" style="--c:${dep.color}">
       <div class="sheet-head">${sprite(type, 44)}<div><h3>${esc(roleName(type))}</h3><small>${esc(sub)}</small></div><button class="close" data-close="1">${T.close}</button></div>${body}</aside>`;
   }
@@ -639,12 +918,51 @@ svg.sprite { image-rendering: pixelated; display: block; }
     $("#sessionSel").style.visibility = v === "overview" ? "hidden" : "";
     $("#stats").style.visibility = v === "overview" ? "hidden" : "";
     if (typeof notice === "function" && noticeKey) notice(noticeKey, noticeExtra);
+    renderKeyUI(); // 「無法解密」筆數依頁面不同
   }
 
   // ---------- 總覽：每個對話各自算一次狀態 ----------
+  // 伺服器只存密文，以前在伺服器用 SQL 算的東西（標題、結束狀態、精簡欄位）都改在這裡從解密後的事件算。
   let OVERVIEW = [];
+  // 總覽改成增量抓取：每個對話在前端留最近 OV_PER 筆的視窗，記收到的最大 id（after），每次只拿比它新的
+  const OV_PER = 300, OV_HOURS = 24, OV_MAX = 24;
+  let OV_WIN = new Map(); // sid → { events: [解密後事件，舊到新], after, n, first_ts, last_ts, types: Map(agent_id → 類型) }
+  let RETENTION = null;   // 伺服器回的保留天數（0 = 永久保留）；還沒拿到是 null
+  // 規格定義的「系統訊息」：trimStart 後以 "<" 開頭，或前 200 字含 "[Subagent hand-back]"
+  const isSystemSpec = p => { p = String(p == null ? "" : p).trimStart(); return p.startsWith("<") || p.slice(0, 200).indexOf("[Subagent hand-back]") >= 0; };
+  const isMainUserPrompt = e => e.hook_event_name === "UserPromptSubmit" && !e.agent_id && typeof e.prompt === "string" && e.prompt.trimStart() !== "" && !isSystemSpec(e.prompt);
+  // 標題 = 第一個主對話、非系統的 UserPromptSubmit prompt 前 80 字
+  function titleOf(evs) { const e = evs.find(isMainUserPrompt); return e ? e.prompt.trimStart().slice(0, 80) : ""; }
+  // ended = 最後一個 SessionEnd 之後沒有新的主對話 UserPromptSubmit
+  function endedOf(evs) {
+    let ended = false;
+    evs.forEach(e => { if (e.hook_event_name === "SessionEnd") ended = true; else if (isMainUserPrompt(e)) ended = false; });
+    return ended;
+  }
+  // 本輪派工人次：主對話最後一個非系統 UserPromptSubmit 之後，PreToolUse 且 tool_name 為 Agent/Task 的次數（含子代理發起的）
+  function roundDispatchOf(evs) {
+    let start = -1;
+    for (let i = evs.length - 1; i >= 0; i--) if (isMainUserPrompt(evs[i])) { start = i; break; }
+    let n = 0;
+    for (let i = start + 1; i < evs.length; i++) { const e = evs[i]; if (e.hook_event_name === "PreToolUse" && (e.tool_name === "Agent" || e.tool_name === "Task")) n++; }
+    return n;
+  }
+  // 以前 overview 用 SQL 抽的欄位，改從解密後物件取（截斷長度和舊版相同）
+  const asText = v => v == null ? null : typeof v === "string" ? v : typeof v === "object" ? JSON.stringify(v) : String(v);
+  const cut = (v, n) => { const s = asText(v); return s == null ? null : s.slice(0, n); };
+  const ARG_KEYS = ["command", "file_path", "notebook_path", "query", "url", "pattern", "skill"];
+  function compact(e) {
+    const ti = e.tool_input && typeof e.tool_input === "object" ? e.tool_input : {};
+    const arg = ARG_KEYS.map(k => ti[k]).find(v => v != null && v !== "");
+    return {
+      id: e.id, ts: e.ts, hook_event_name: cut(e.hook_event_name, 40) || "", agent_id: e.agent_id ? cut(e.agent_id, 120) : null,
+      agent_type: asText(e.agent_type), tool_name: asText(e.tool_name), subagent_type: asText(ti.subagent_type),
+      description: cut(ti.description, 160), arg: cut(arg, 200), prompt: cut(e.prompt, 400), message: cut(e.message, 200),
+      cwd: asText(e.cwd), client: asText(e.client), remote: e.remote, source: asText(e.source),
+    };
+  }
   function expand(e) {
-    // 後台送來的是精簡事件，補回 apply() 認得的格式
+    // 精簡事件補回 apply() 認得的格式
     const a = e.arg || "";
     e.tool_input = { subagent_type: e.subagent_type, description: e.description || "", prompt: e.description || "",
       command: a, file_path: a, notebook_path: a, query: a, url: a, pattern: a, skill: a };
@@ -652,13 +970,13 @@ svg.sprite { image-rendering: pixelated; display: block; }
     if (e.subagent_type) e.tool_input.subagent_type = String(e.subagent_type).replace(/^ai-office:/, "");
     return e;
   }
-  function computeSession(evs) {
+  function computeSession(evs, types) {
     const keepE = EVENTS, keepS = S;
-    EVENTS = evs; S = newState();
-    try { evs.forEach(apply); return S; } finally { EVENTS = keepE; S = keepS; }
+    EVENTS = evs; S = newState(types); learnTypes(evs, S.types); S.hidden = internalAgents(evs, S.types);
+    try { evs.forEach(applySafe); return S; } finally { EVENTS = keepE; S = keepS; }
   }
   function summarize(sess) {
-    const st = computeSession(sess.events);
+    const st = computeSession(sess.events, sess.types);
     const last = sess.events.length ? sess.events[sess.events.length - 1] : null;
     const lastTsS = sess.last_ts || (last && last.ts) || 0;
     const r = st.rounds[st.rounds.length - 1];
@@ -680,26 +998,34 @@ svg.sprite { image-rendering: pixelated; display: block; }
   const ORDER = { waiting: 0, working: 1, error: 2, done: 3, idle: 4, ended: 5 };
   function whoRow(x) {
     const name = x.key === "main" ? T.mainChat : roleName(x.type);
-    return `<div class="who-row">${sprite(x.key === "main" ? "boss" : x.type, 18)}<span class="nm">${esc(name)}</span><span class="st ${x.status}">${esc(T.st[x.status] || T.ovSt[x.status] || x.status)}</span><span class="ac">${esc(x.action || x.task || "")}</span></div>`;
+    return `<div class="who-row">${sprite(x.key === "main" ? "boss" : x.type, 18)}<span class="nm">${esc(name)}</span><span class="st ${x.status}">${esc(own(T.st, x.status) || own(T.ovSt, x.status) || x.status)}</span><span class="ac">${esc(x.action || x.task || "")}</span></div>`;
+  }
+  function retentionHTML() {
+    if (RETENTION == null) return "";
+    return `<span class="stat" id="retention" data-retention-days="${RETENTION}" title="${esc(T.retentionTip)}">${esc(T.retention(RETENTION))}</span>`;
   }
   function renderOverview() {
+    if (!DEMO && !KEYS.length) { $("#ovSum").innerHTML = retentionHTML(); $("#overview").innerHTML = `<p class="notice">${T.needKeyShort}</p>`; return; }
     const cards = OVERVIEW.map(summarize).sort((a, b) => (ORDER[a.status] - ORDER[b.status]) || (b.lastTsS - a.lastTsS));
     const active = cards.filter(c => c.status === "working" || c.status === "waiting");
     const nWorking = cards.reduce((n, c) => n + c.xs.filter(x => x.status === "working" && x.key !== "main").length, 0);
     const nWaiting = cards.filter(c => c.status === "waiting").length;
-    $("#ovSum").innerHTML = `<span class="stat">${T.ovSessions}<b>${active.length}</b></span><span class="stat">${T.ovWorking}<b>${nWorking}</b></span><span class="stat ${nWaiting ? "bad" : ""}">${T.ovWaiting}<b>${nWaiting}</b></span>`;
+    $("#ovSum").innerHTML = `<span class="stat">${T.ovSessions}<b>${active.length}</b></span><span class="stat">${T.ovWorking}<b>${nWorking}</b></span><span class="stat ${nWaiting ? "bad" : ""}">${T.ovWaiting}<b>${nWaiting}</b></span>` + retentionHTML();
     if (!cards.length) { $("#overview").innerHTML = `<p class="notice">${T.ovEmpty}</p>`; return; }
     $("#overview").innerHTML = cards.map(c => {
       const live = c.xs.filter(x => x.status !== "done");
       const done = c.xs.filter(x => x.status === "done");
       const rows = (live.length ? live : c.xs.slice(-3)).slice(0, 8);
       const hidden = c.xs.length - rows.length;
-      const where = [c.cwd ? base(c.cwd) : "", T.clients[c.client] || c.client || ""].filter(Boolean).join("・");
+      const where = [c.cwd ? base(c.cwd) : "", own(T.clients, c.client) || c.client || ""].filter(Boolean).join("・");
       const mins = Math.floor((Date.now() - c.lastTsS) / 60000);
-      return `<button class="card ${c.status === "idle" || c.status === "ended" ? "quiet" : ""}" style="--c:${STATUS_COLOR[c.status]}" data-session="${esc(c.sess.session)}">
-        <div class="card-head"><span class="tt"><b>${esc(short(c.prompt, 120) || c.sess.session.slice(0, 8))}</b><small>${esc(where)}${where ? "・" : ""}${esc(T.ovAgo(mins))}</small></span><span class="st ${c.status}">${esc(T.ovSt[c.status])}</span></div>
+      const allBad = c.sess.total > 0 && c.sess.undec === c.sess.total;
+      const title = allBad ? T.cardBadKey : (short(c.prompt, 120) || c.sess.sid.slice(0, 8));
+      return `<button class="card ${c.status === "idle" || c.status === "ended" ? "quiet" : ""}" style="--c:${allBad ? STATUS_COLOR.error : STATUS_COLOR[c.status]}" data-session="${esc(c.sess.sid)}" data-agents="${c.xs.filter(x => x.key !== "main").length}">
+        <div class="card-head"><span class="tt"><b>${esc(title)}</b><small>${esc(where)}${where ? "・" : ""}${esc(T.ovAgo(mins))}${Number.isFinite(c.sess.n) ? `・<span data-n="${c.sess.n}">${esc(T.ovEvents(c.sess.n))}</span>` : ""}</small></span><span class="st ${c.status}">${esc(T.ovSt[c.status])}</span></div>
         <div class="who">${rows.map(whoRow).join("")}</div>
         ${hidden > 0 && done.length ? `<div class="more">${esc(T.ovMore(hidden))}</div>` : ""}
+        <div class="more" data-round-dispatch="${Number(c.sess.roundDispatch) || 0}"${c.sess.partial ? ` data-partial="1"` : ""}>${esc(T.ovRoundDispatch((c.sess.partial ? "≥" : "") + (Number(c.sess.roundDispatch) || 0)))}${c.sess.undec && !allBad ? "・" + esc(T.ovUndec(c.sess.undec)) : ""}${c.st.bad ? `・<span data-bad="${c.st.bad}">${esc(T.ovBad(c.st.bad))}</span>` : ""}</div>
       </button>`;
     }).join("");
   }
@@ -727,11 +1053,7 @@ svg.sprite { image-rendering: pixelated; display: block; }
     }
     if (t.dataset.close) return closeSheet();
     if (t.dataset.session) {
-      if (!DEMO && t.dataset.session !== SESSION) {
-        SESSION = t.dataset.session; SINCE = 0; EVENTS = []; selRound = null; rebuild();
-        if (!SESSIONS.find(x => x.session === SESSION)) loadSessions().catch(() => {}); else fillSessions();
-        poll().catch(() => {});
-      }
+      if (!DEMO) selectSession(t.dataset.session);
       showView("office"); return render();
     }
     if (t.dataset.view) {
@@ -754,11 +1076,185 @@ svg.sprite { image-rendering: pixelated; display: block; }
   $("#onlyActive").addEventListener("change", render);
   $("#logSearch").addEventListener("input", renderLog);
 
+  // ---------- 端對端加密私鑰 ----------
+  // 私鑰只存在這台瀏覽器（預設 sessionStorage；勾「記住這台裝置」才放 localStorage），只拿來在本機解密，
+  // 絕不放進任何網路請求。可以存多把（輪換用），解密時逐把試，上次成功的那把先試。
+  // 記憶體裡只留不可匯出的 CryptoKey 和公鑰（指紋、刪除時比對用），不留私鑰字串。
+  const OC = window.OfficeCrypto;
+  const KEY_STORE = "office_e2e_privkeys";
+  const LEGACY_KEY_STORES = ["office_e2e_keys"]; // v1 對稱金鑰（已不支援），載入時清掉
+  let KEYS = [];          // [{ priv, pub, sidKey, fp, pubHex, where: "local"|"session", good }]
+  let KEY_ORDER = [];     // 建議的嘗試順序（索引），最近成功的在前
+  let KEY_STATE = { ok: 0, bad: 0, ovBad: 0, sessBad: 0 }; // 最近一次載入的解密成功/失敗筆數
+  let X25519_OK = null;   // 這個瀏覽器能不能做 X25519（載入時偵測；null = 還沒偵測）
+  const DEC = new Map();  // 解密快取：id → { sid, ts, blob, obj }（私鑰變動時清空）。sid、ts 都在 AAD 裡，四個都一樣才算命中，不然換 sid/ts 就能繞過 AAD 綁定
+  const META = Object.create(null); // sid → { title, titleId }（只在記憶體，不落地）
+  const hasSubtle = () => !!(OC && window.crypto && crypto.subtle);
+  const trimAscii = s => String(s == null ? "" : s).replace(/^[ \t\n\r\v\f]+|[ \t\n\r\v\f]+$/g, "");
+  function readKeys(area) {
+    try { const v = JSON.parse(window[area].getItem(KEY_STORE) || "[]"); return Array.isArray(v) ? v.filter(x => typeof x === "string") : []; } catch (e) { return []; }
+  }
+  function writeKeys(area, list) {
+    try { if (list.length) window[area].setItem(KEY_STORE, JSON.stringify(list)); else window[area].removeItem(KEY_STORE); } catch (e) { /* 無法存就只留在記憶體 */ }
+  }
+  // 存著的私鑰字串對應的公鑰 hex（只解析格式，用完把 d 清掉）
+  function pubHexOf(str) { const p = OC.parsePrivKey(str); if (!p) return null; p.d.fill(0); return OC.hex(p.pub); }
+  function dropFromStore(area, pubHex) { writeKeys(area, readKeys(area).filter(s => pubHexOf(s) !== pubHex)); }
+  function clearLegacyKeys() {
+    for (const area of ["localStorage", "sessionStorage"]) for (const k of LEGACY_KEY_STORES) { try { window[area].removeItem(k); } catch (e) { /* ignore */ } }
+  }
+  async function loadKeys() {
+    clearLegacyKeys();
+    const out = [];
+    if (!hasSubtle() || !X25519_OK) { KEYS = out; return; } // 不能解密時不動存著的私鑰，換瀏覽器或升級後還在
+    for (const [area, where] of [["localStorage", "local"], ["sessionStorage", "session"]]) {
+      for (const str of readKeys(area)) {
+        const p = OC.parsePrivKey(str); if (!p) continue;
+        try {
+          const k = await OC.importPrivKey(p);
+          const pubHex = OC.hex(k.pub);
+          if (!out.some(x => x.pubHex === pubHex)) out.push(Object.assign(k, { pubHex, where, good: false }));
+        } catch (e) { /* 內容對不起來的私鑰略過 */ }
+      }
+    }
+    KEYS = out;
+  }
+  function keyMsg(text, bad) { const m = $("#keyMsg"); m.textContent = text || ""; m.classList.toggle("keyerr", !!bad); }
+  async function addKey(input, remember) {
+    if (!hasSubtle()) { keyMsg(T.keyNoCrypto, true); return false; }
+    if (X25519_OK === false) { keyMsg(T.keyNoX25519, true); return false; }
+    if (OC.looksLikePubKey(input)) { keyMsg(T.keyIsPub, true); return false; }
+    const parsed = OC.parsePrivKey(input);
+    if (!parsed) { keyMsg(T.keyBadFormat, true); return false; }
+    const canonical = trimAscii(input); // parsePrivKey 通過 = 去掉前後 ASCII 空白後就是正規字串
+    let k;
+    try { k = await OC.importPrivKey(parsed); } catch (e) { keyMsg(T.keyMismatch, true); return false; }
+    const pubHex = OC.hex(k.pub);
+    const where = remember ? "local" : "session";
+    const same = KEYS.find(x => x.pubHex === pubHex);
+    if (same && same.where === where) { keyMsg(T.keyDup, false); return true; }
+    if (same) { // 換存放位置
+      dropFromStore(same.where === "local" ? "localStorage" : "sessionStorage", pubHex);
+      same.where = where;
+    } else {
+      KEYS.push(Object.assign(k, { pubHex, where, good: false }));
+    }
+    const area = remember ? "localStorage" : "sessionStorage";
+    const list = readKeys(area).filter(s => pubHexOf(s) !== pubHex); list.push(canonical); writeKeys(area, list);
+    keyMsg(T.keyAdded(k.fp), false);
+    keysChanged();
+    return true;
+  }
+  function removeKey(fp) {
+    const k = KEYS.find(x => x.fp === fp); if (!k) return;
+    ["localStorage", "sessionStorage"].forEach(a => dropFromStore(a, k.pubHex));
+    KEYS = KEYS.filter(x => x !== k); keyMsg("", false); keysChanged();
+  }
+  function clearKeys() {
+    ["localStorage", "sessionStorage"].forEach(a => { try { window[a].removeItem(KEY_STORE); } catch (e) { /* ignore */ } });
+    clearLegacyKeys();
+    KEYS = []; keyMsg(T.keyCleared, false); keysChanged();
+  }
+  function keysChanged() {
+    DEC.clear(); KEY_ORDER = []; KEY_STATE = { ok: 0, bad: 0, ovBad: 0, sessBad: 0 };
+    OVERVIEW = []; OV_WIN = new Map(); resetSession(); rebuild(); render(); renderKeyUI();
+    if (!DEMO && KEYS.length) refreshAll();
+  }
+  function renderKeyUI() {
+    const btn = $("#keyBtn");
+    const bad = KEYS.length && KEY_STATE.bad > 0 && KEY_STATE.ok === 0;
+    btn.classList.toggle("bad", !KEYS.length || !!bad);
+    btn.classList.toggle("ok", KEYS.length > 0 && !bad);
+    btn.innerHTML = !KEYS.length ? esc(T.keyBtnNone) : bad ? esc(T.keyBtnBad) : `${esc(T.keyBtn)} <b>×${KEYS.length}</b>`;
+    btn.setAttribute("aria-expanded", String(!$("#keyPanel").hidden));
+    const ul = $("#keyList"); ul.textContent = "";
+    KEYS.forEach((k, i) => {
+      const li = document.createElement("li"); li.dataset.fp = k.fp;
+      const code = document.createElement("code"); code.textContent = "#" + (i + 1) + " " + T.keyFp + " " + k.fp; li.appendChild(code);
+      const w = document.createElement("span"); w.className = "where"; w.textContent = k.where === "local" ? T.keyLocal : T.keySession; li.appendChild(w);
+      if (k.good) { const g = document.createElement("span"); g.className = "good"; g.textContent = T.keyGood; li.appendChild(g); }
+      const rm = document.createElement("button"); rm.type = "button"; rm.dataset.rmkey = k.fp; rm.textContent = T.keyRemove; li.appendChild(rm);
+      ul.appendChild(li);
+    });
+    $("#keyClear").hidden = !KEYS.length;
+    // 頁面上方的私鑰提示
+    const n = $("#keyNotice");
+    if (DEMO) { n.hidden = true; return; }
+    if (!hasSubtle()) { n.hidden = false; n.innerHTML = T.keyNoCryptoHtml; return; }
+    if (X25519_OK === false) { n.hidden = false; n.innerHTML = T.keyNoX25519Html; return; }
+    if (!KEYS.length) { n.hidden = false; n.innerHTML = T.needKey; return; }
+    if (bad) { n.hidden = false; n.innerHTML = T.badKey; return; }
+    const undecN = view === "overview" ? KEY_STATE.ovBad : KEY_STATE.sessBad;
+    if (undecN > 0) { n.hidden = false; n.dataset.undec = String(undecN); n.textContent = T.someUndec(undecN); return; }
+    n.hidden = true; n.textContent = ""; delete n.dataset.undec;
+  }
+  function showKeyPanel(show) {
+    $("#keyPanel").hidden = !show; renderKeyUI();
+    if (show) $("#keyInput").focus();
+  }
+
+  // 解一筆：先查快取，再逐把金鑰試。失敗回傳 null（畫面上標成「無法解密」，不會整頁壞掉）
+  async function decryptRow(sid, row) {
+    const hit = DEC.get(row.id);
+    if (hit && hit.sid === sid && hit.ts === row.ts && hit.blob === row.blob) return hit.obj;
+    let obj = null;
+    if (KEYS.length && typeof row.blob === "string") {
+      const r = await OC.decryptAny(KEYS, sid, row.ts, row.blob, KEY_ORDER);
+      if (r && r.obj && typeof r.obj === "object" && !Array.isArray(r.obj)) {
+        obj = r.obj;
+        if (KEY_ORDER[0] !== r.index) KEY_ORDER = [r.index].concat(KEY_ORDER.filter(i => i !== r.index));
+        if (KEYS[r.index]) KEYS[r.index].good = true;
+      }
+    }
+    DEC.set(row.id, { sid, ts: row.ts, blob: row.blob, obj });
+    if (DEC.size > 40000) { let n = 0; for (const k of DEC.keys()) { DEC.delete(k); if (++n >= 10000) break; } }
+    return obj;
+  }
+  const STR_FIELDS = ["hook_event_name", "tool_name", "agent_id", "agent_type", "prompt", "last_assistant_message", "text", "message",
+    "reason", "task_subject", "cwd", "client", "source", "session_id"];
+  // 解密後的物件 → 畫面用的事件。底線開頭的鍵（含 __proto__）一律丟掉，id/ts 用外層（有被 AAD 綁住的）值
+  function toEvent(row, obj) {
+    const id = Number(row.id) || 0, ts = Number(row.ts) || 0;
+    if (!obj) return { id, ts, hook_event_name: "", _undec: true };
+    const e = {};
+    Object.keys(obj).forEach(k => { if (k[0] !== "_") e[k] = obj[k]; });
+    e.id = id; e.ts = ts;
+    // 程式當成字串用的欄位：字串照留、數字/布林轉成字串，其他（物件、陣列、null）丟掉，免得 .startsWith 之類讓整頁壞掉
+    STR_FIELDS.forEach(k => {
+      if (!Object.prototype.hasOwnProperty.call(e, k)) return;
+      const v = e[k];
+      if (typeof v === "string") return;
+      if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") e[k] = String(v); else delete e[k];
+    });
+    if (Object.prototype.hasOwnProperty.call(e, "tool_input") && (!e.tool_input || typeof e.tool_input !== "object" || Array.isArray(e.tool_input))) delete e.tool_input;
+    // 外掛裝的 agent 名稱是 "ai-office:cto"，換回組織表用的 "cto"（以前只有總覽有做，對話頁會變成「外包」）
+    if (typeof e.agent_type === "string") e.agent_type = e.agent_type.replace(/^ai-office:/, "");
+    if (e.tool_input && typeof e.tool_input === "object" && typeof e.tool_input.subagent_type === "string") {
+      e.tool_input = Object.assign({}, e.tool_input, { subagent_type: e.tool_input.subagent_type.replace(/^ai-office:/, "") });
+    }
+    return e;
+  }
+  async function decryptRows(sid, rows, stat) {
+    const list = Array.isArray(rows) ? rows.filter(r => r && typeof r === "object") : [];
+    const objs = await Promise.all(list.map(r => decryptRow(sid, r)));
+    return list.map((r, i) => { if (stat) { if (objs[i]) stat.ok++; else stat.bad++; } return toEvent(r, objs[i]); });
+  }
+  function noteTitle(sid, evs) {
+    const e = evs.find(x => !x._undec && isMainUserPrompt(x));
+    if (!e) return;
+    const m = META[sid] || (META[sid] = {});
+    if (m.titleId == null || e.id < m.titleId) { m.titleId = e.id; m.title = e.prompt.trimStart().slice(0, 80); }
+  }
+  const titleFor = sid => (META[sid] && META[sid].title) || "";
+  const SID_RE = /^[0-9a-f]{32}$/;
+
   // ---------- 資料來源 ----------
-  let SESSIONS = [], SESSION = null, SINCE = 0, liveOn = false, liveKey = "connecting", noticeKey = "", noticeExtra = "";
+  let SESSIONS = [], SESSION = null, liveOn = false, liveKey = "connecting", noticeKey = "", noticeExtra = "";
+  let NEXT_AFTER = 0, LOADED_SID = null, LOAD_FROM = 0, GEN = 0, SESS_STAT = { ok: 0, bad: 0 }, INFLIGHT = null;
+  const INITIAL_WINDOW = 24 * 3600000, OLDER_WINDOW = 24 * 3600000, PAGE = 1000, MAX_PAGES = 20;
   function setLive(on, key) { liveOn = on; liveKey = key; $("#live").classList.toggle("on", on); $("#liveTxt").textContent = T[key]; }
   function notice(key, extra) { noticeKey = key || ""; noticeExtra = extra || ""; const n = $("#notice"); n.hidden = !key || (key === "noEvents" && view === "overview"); n.innerHTML = key ? T[key] + esc(noticeExtra) : ""; }
-  function refreshChrome() { setLive(liveOn, liveKey); notice(noticeKey, noticeExtra); if (DEMO) $("#sessionSel").innerHTML = `<option>${T.demoSession}</option>`; else fillSessions(); }
+  function refreshChrome() { setLive(liveOn, liveKey); notice(noticeKey, noticeExtra); renderKeyUI(); if (!DEMO) noteUsage(LAST_USAGE[0], LAST_USAGE[1]); if (DEMO) $("#sessionSel").innerHTML = `<option>${T.demoSession}</option>`; else fillSessions(); }
 
   async function api(path) {
     const res = await fetch(path, { credentials: "same-origin", cache: "no-store" });
@@ -768,34 +1264,229 @@ svg.sprite { image-rendering: pixelated; display: block; }
   }
   function fillSessions() {
     const loc = LANG === "en" ? "en-US" : "zh-TW";
-    $("#sessionSel").innerHTML = SESSIONS.map(s => `<option value="${esc(s.session)}">${esc(new Date(s.last_ts).toLocaleString(loc, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))}　${esc(short(s.title || T.empty, 30))}</option>`).join("");
+    $("#sessionSel").innerHTML = SESSIONS.map(s => `<option value="${esc(s.sid)}">${esc(new Date(s.last_ts).toLocaleString(loc, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))}　${esc(short(titleFor(s.sid) || s.sid.slice(0, 8), 30))}</option>`).join("");
     if (SESSION) $("#sessionSel").value = SESSION;
   }
+  function noteRetention(v) {
+    const d = Number(v);
+    if (v != null && Number.isFinite(d) && d >= 0 && d !== RETENTION) { RETENTION = Math.trunc(d); if (view === "overview") renderOverview(); }
+  }
+  // 免費方案每日容量（/api/sessions、/api/overview 的 usage；舊 Worker 沒有這欄就不顯示）。數字一律用 textContent。
+  const USAGE_WRITE_ERR_MS = 30 * 60000;
+  const nonNeg = v => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const tsOk = v => typeof v === "number" && Number.isFinite(v) && v > 0;
+  let LAST_USAGE = [null, 0]; // 換語言時重畫用
+  function noteUsage(u, now) {
+    LAST_USAGE = [u, now];
+    const el = $("#usage");
+    if (!u || typeof u !== "object" || Array.isArray(u) || !nonNeg(u.events) || !nonNeg(u.max_events)) {
+      el.hidden = true; el.textContent = ""; el.className = "usage"; delete el.dataset.level; return;
+    }
+    now = tsOk(now) ? now : Date.now();
+    const bytes = nonNeg(u.bytes) ? u.bytes : 0, maxBytes = nonNeg(u.max_bytes) ? u.max_bytes : 0;
+    const ratio = Math.max(u.max_events > 0 ? u.events / u.max_events : 0, maxBytes > 0 ? bytes / maxBytes : 0);
+    const limited = tsOk(u.last_limited_ts), writeErr = tsOk(u.last_write_error_ts) && now - u.last_write_error_ts < USAGE_WRITE_ERR_MS;
+    const level = ratio >= 1 || limited || writeErr ? "full" : ratio >= 0.8 ? "warn" : "ok";
+    const loc = LANG === "en" ? "en-US" : "zh-TW", num = n => Math.round(n).toLocaleString(loc);
+    const when = t => new Date(t).toLocaleString(loc, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    el.textContent = "";
+    const add = (text, bold) => { const s = document.createElement(bold ? "b" : "span"); s.textContent = text; el.appendChild(s); return s; };
+    if (level === "ok") add(T.usageNormal(num(u.events), num(u.max_events)));
+    else {
+      add(level === "full" ? T.usageFull : T.usageWarn(Math.floor(ratio * 100)), true);
+      add(T.usageCount(num(u.events), num(u.max_events)));
+      if (limited) add(T.usageLimited(when(u.last_limited_ts)));
+      if (writeErr) add(T.usageWriteErr(when(u.last_write_error_ts)));
+    }
+    el.className = "usage " + level; el.dataset.level = level; el.dataset.events = String(u.events); el.dataset.max = String(u.max_events);
+    el.title = T.usageTip(typeof u.day === "string" ? u.day : "", num(u.events), num(u.max_events), num(bytes), num(maxBytes));
+    el.hidden = false;
+  }
   async function loadSessions() {
-    SESSIONS = await api("/api/sessions");
-    if (!SESSION && SESSIONS.length) SESSION = SESSIONS[0].session;
+    const data = await api("/api/sessions?limit=50"); // → { sessions: [...], retention_days, usage? }
+    noteRetention(data && data.retention_days);
+    noteUsage(data && data.usage);
+    const list = data && Array.isArray(data.sessions) ? data.sessions : [];
+    SESSIONS = list.filter(s => s && SID_RE.test(s.sid)).map(s => ({ sid: s.sid, first_ts: Number(s.first_ts) || 0, last_ts: Number(s.last_ts) || 0, n: Number(s.n) || 0 }));
+    if (!SESSION && SESSIONS.length) SESSION = SESSIONS[0].sid;
     fillSessions();
     notice(SESSIONS.length ? "" : "noEvents");
   }
-  async function poll() {
-    if (!SESSION) return;
-    const batch = await api(`/api/events?session=${encodeURIComponent(SESSION)}&since=${SINCE}`);
-    if (batch.length) { batch.forEach(e => { EVENTS.push(e); SINCE = Math.max(SINCE, e.id || 0); apply(e); }); render(); }
-    else renderStats();
-    const s = SESSIONS.find(x => x.session === SESSION);
-    const recent = Date.now() - lastTs() < 120000;
-    setLive(recent && !(s && s.ended), recent ? "live" : "stopped");
+  function resetSession() { GEN++; EVENTS = []; NEXT_AFTER = 0; LOADED_SID = null; LOAD_FROM = 0; SESS_STAT = { ok: 0, bad: 0 }; selRound = null; $("#loadOlder").hidden = true; }
+  function updateKeyState() {
+    const ovBad = OVERVIEW.reduce((n, s) => n + s.undec, 0), ovTot = OVERVIEW.reduce((n, s) => n + s.total, 0);
+    // ok/bad 判斷「是不是整個金鑰錯」；ovBad / sessBad 給提示用：總覽算總覽的、對話頁只算這個對話的
+    KEY_STATE = { ok: SESS_STAT.ok + (ovTot - ovBad), bad: SESS_STAT.bad + ovBad, ovBad, sessBad: SESS_STAT.bad };
+    renderKeyUI();
   }
-  $("#sessionSel").addEventListener("change", e => { SESSION = e.target.value; SINCE = 0; EVENTS = []; selRound = null; rebuild(); render(); poll().catch(() => {}); });
+  function evUrl(sid, after, from, to, limit) {
+    return `/api/events?sid=${sid}&after_id=${after}` + (from ? `&from=${from}` : "") + (to ? `&to=${to}` : "") + `&limit=${limit}`;
+  }
+  // 依 after_id 一頁一頁拿，直到 more=false 或達到頁數上限
+  async function fetchPages(sid, after, from, to, gen) {
+    const rows = []; let more = false;
+    for (let p = 0; p < MAX_PAGES; p++) {
+      const b = await api(evUrl(sid, after, from, to, PAGE));
+      if (gen !== GEN) return null;
+      const evs = Array.isArray(b && b.events) ? b.events : [];
+      rows.push(...evs);
+      const next = Number(b && b.next_after_id);
+      after = Number.isFinite(next) && next > after ? next : evs.reduce((m, e) => Math.max(m, Number(e.id) || 0), after);
+      more = !!(b && b.more) && evs.length > 0;
+      if (!more) break;
+    }
+    return { rows, after, more };
+  }
+  function mergeEvents(add) {
+    const seen = new Set(EVENTS.map(e => e.id));
+    add.forEach(e => { if (!seen.has(e.id)) { EVENTS.push(e); seen.add(e.id); } });
+    EVENTS.sort((a, b) => a.id - b.id);
+  }
+  // 第一次打開對話：只拿最近 24 小時（對話會永久保留，可能很長）；更早的按「載入更早」
+  async function loadSessionInitial() {
+    const sid = SESSION, gen = GEN;
+    const meta = SESSIONS.find(x => x.sid === sid);
+    const from = meta && meta.last_ts - meta.first_ts > INITIAL_WINDOW ? meta.last_ts - INITIAL_WINDOW : 0;
+    const got = await fetchPages(sid, 0, from, 0, gen);
+    if (!got) return;
+    const evs = await decryptRows(sid, got.rows, SESS_STAT);
+    if (gen !== GEN) return;
+    EVENTS = []; mergeEvents(evs); NEXT_AFTER = got.after; LOADED_SID = sid; LOAD_FROM = from;
+    noteTitle(sid, EVENTS); fillSessions();
+    $("#loadOlder").hidden = !from;
+    rebuild(); render(); updateKeyState();
+  }
+  async function loadOlder() {
+    if (!LOADED_SID || !LOAD_FROM) return;
+    const sid = LOADED_SID, gen = GEN, meta = SESSIONS.find(x => x.sid === sid);
+    const to = LOAD_FROM, from = Math.max(meta ? meta.first_ts : 0, to - OLDER_WINDOW);
+    $("#loadOlder").disabled = true;
+    try {
+      const got = await fetchPages(sid, 0, from || 1, to, gen);
+      if (!got) return;
+      const evs = await decryptRows(sid, got.rows, SESS_STAT);
+      if (gen !== GEN) return;
+      mergeEvents(evs); LOAD_FROM = meta && from <= meta.first_ts ? 0 : from;
+      noteTitle(sid, EVENTS); fillSessions();
+      $("#loadOlder").hidden = !LOAD_FROM;
+      rebuild(); render(); updateKeyState();
+    } finally { $("#loadOlder").disabled = false; }
+  }
+  async function pollOnce() {
+    if (!SESSION || !KEYS.length) return;
+    if (LOADED_SID !== SESSION) return loadSessionInitial();
+    const sid = SESSION, gen = GEN;
+    const got = await fetchPages(sid, NEXT_AFTER, 0, 0, gen);
+    if (!got) return;
+    if (got.rows.length) {
+      const evs = await decryptRows(sid, got.rows, SESS_STAT);
+      if (gen !== GEN) return;
+      NEXT_AFTER = got.after;
+      const before = EVENTS.length; mergeEvents(evs);
+      if (EVENTS.length !== before) { rebuild(); noteTitle(sid, EVENTS); render(); }
+      updateKeyState();
+    } else renderStats();
+    const recent = Date.now() - lastTs() < 120000;
+    setLive(recent && !endedOf(EVENTS), recent ? "live" : "stopped");
+  }
+  // 同一時間只跑一個輪詢，避免重複拿同一段
+  let INFLIGHT_GEN = -1;
+  function poll() {
+    if (INFLIGHT && INFLIGHT_GEN === GEN) return INFLIGHT;
+    INFLIGHT_GEN = GEN;
+    const p = pollOnce().finally(() => { if (INFLIGHT === p) INFLIGHT = null; });
+    return (INFLIGHT = p);
+  }
+  function selectSession(sid) {
+    if (!SID_RE.test(sid) || sid === SESSION) return;
+    SESSION = sid; resetSession(); rebuild(); render();
+    if (!SESSIONS.find(x => x.sid === SESSION)) loadSessions().catch(() => {}); else fillSessions();
+    poll().catch(() => setLive(false, "dropped"));
+  }
+  $("#sessionSel").addEventListener("change", e => selectSession(e.target.value));
+  $("#loadOlder").addEventListener("click", () => loadOlder().catch(() => setLive(false, "dropped")));
 
-  async function pollOverview() {
-    const list = await api("/api/overview?hours=24");
-    list.forEach(s => s.events.forEach(expand));
+  // 視窗 → 總覽卡片用的摘要。統計（派工人次等）由視窗算；事件數、最後時間用伺服器回的明文 n、last_ts。
+  function buildOverviewSession(sid, w) {
+    const ok = w.events.filter(e => !e._undec);
+    const hidden = internalAgents(ok, w.types);
+    const good = hidden.size ? ok.filter(e => !hiddenAgentOf(e, hidden)) : ok;
+    noteTitle(sid, good);
+    // 視窗不完整（伺服器的 n 比視窗內筆數多）時，派工人次可能少算，畫面顯示「≥N」；
+    // 但如果本輪開頭那句指令就在視窗裡，本輪的事件一定都在視窗裡，數字是準的。
+    const partial = w.n > w.events.length && !good.some(isMainUserPrompt);
+    return {
+      sid, first_ts: w.first_ts, last_ts: w.last_ts, n: w.n, types: w.types,
+      title: titleFor(sid), ended: endedOf(good), roundDispatch: roundDispatchOf(good), partial, undec: w.events.length - ok.length, total: w.events.length,
+      events: good.filter(e => e.hook_event_name !== "Thinking" && e.hook_event_name !== "Diag").map(e => expand(compact(e))),
+    };
+  }
+  const maxId = (evs, from) => evs.reduce((m, e) => Math.max(m, Number(e.id) || 0), from || 0);
+  // 照伺服器回的 reset / skipped 更新一個對話的視窗（同步執行，呼叫前事件已經解密好）
+  function mergeWindow(old, s, evs) {
+    const meta = { n: Number(s.n) || 0, first_ts: Number(s.first_ts) || 0, last_ts: Number(s.last_ts) || 0 };
+    if (s.skipped === true) return Object.assign(old || { events: [], after: 0, types: new Map() }, meta); // 這次沒給：保留舊視窗、after 不動
+    const types = old ? old.types : new Map();
+    learnTypes(evs, types);
+    if (s.reset === true || !old) return Object.assign({ events: evs.slice(-OV_PER), after: maxId(evs, 0), types }, meta);
+    const fresh = evs.filter(e => e.id > old.after);
+    if (fresh.length) { old.events = old.events.concat(fresh).sort((x, y) => x.id - y.id).slice(-OV_PER); old.after = maxId(fresh, old.after); }
+    return Object.assign(old, meta);
+  }
+  function overviewUrl() {
+    const after = [];
+    for (const [sid, w] of OV_WIN) if (w.after > 0 && after.length < OV_MAX) after.push(sid + ":" + w.after);
+    return `/api/overview?hours=${OV_HOURS}&per=${OV_PER}` + (after.length ? "&after=" + after.join(",") : "");
+  }
+  const TITLE_TRIED = new Set();
+  // 總覽只帶每個對話最後 300 筆，第一句指令可能不在裡面：缺標題的對話補拿一次開頭（每個對話最多一次）
+  async function fillMissingTitles(list) {
+    for (const s of list) {
+      if (s.title || s.total === 0 || s.undec === s.total || TITLE_TRIED.has(s.sid) || s.n <= s.total) continue;
+      TITLE_TRIED.add(s.sid);
+      const gen = GEN;
+      const b = await api(evUrl(s.sid, 0, 0, 0, 200));
+      if (gen !== GEN) return;
+      noteTitle(s.sid, (await decryptRows(s.sid, b && b.events)).filter(e => !e._undec));
+      s.title = titleFor(s.sid);
+    }
+    fillSessions();
+    if (view === "overview") renderOverview();
+  }
+  let OV_INFLIGHT = null, OV_INFLIGHT_GEN = -1;
+  // 同一時間只跑一個總覽輪詢（兩個同時跑會拿到重複的增量）；換過金鑰（GEN 變了）就重新開一個
+  function pollOverview() {
+    if (OV_INFLIGHT && OV_INFLIGHT_GEN === GEN) return OV_INFLIGHT;
+    OV_INFLIGHT_GEN = GEN;
+    const p = pollOverviewOnce().finally(() => { if (OV_INFLIGHT === p) OV_INFLIGHT = null; });
+    return (OV_INFLIGHT = p);
+  }
+  async function pollOverviewOnce() {
+    if (!KEYS.length) { OVERVIEW = []; OV_WIN = new Map(); if (view === "overview") renderOverview(); return; }
+    const gen = GEN;
+    const data = await api(overviewUrl());
+    if (gen !== GEN) return;
+    noteRetention(data && data.retention_days);
+    noteUsage(data && data.usage, data && data.now);
+    const raw = Array.isArray(data && data.sessions) ? data.sessions.filter(s => s && typeof s.sid === "string" && SID_RE.test(s.sid)).slice(0, OV_MAX) : [];
+    const decoded = await Promise.all(raw.map(async s => ({ s, evs: s.skipped === true ? [] : await decryptRows(s.sid, s.events) })));
+    if (gen !== GEN) return;
+    // 不在這次清單裡的對話（超出時間範圍）把視窗丟掉
+    const next = new Map();
+    for (const { s, evs } of decoded) if (!next.has(s.sid)) next.set(s.sid, mergeWindow(OV_WIN.get(s.sid), s, evs));
+    OV_WIN = next;
+    const list = [...next].map(([sid, w]) => buildOverviewSession(sid, w));
     OVERVIEW = list;
+    updateKeyState();
     const newest = list.reduce((m, s) => Math.max(m, s.last_ts || 0), 0);
     const recent = Date.now() - newest < 120000;
     setLive(recent, recent ? "live" : "stopped");
     if (view === "overview") renderOverview();
+    fillMissingTitles(list).catch(() => {});
+  }
+  function refreshAll() {
+    loadSessions().then(pollOverview).then(() => view === "overview" ? null : poll())
+      .catch(e => { setLive(false, "noBackend"); notice("backendErr", e.message); });
   }
   let ovTimer = null;
   function scheduleOverview() {
@@ -821,6 +1512,10 @@ svg.sprite { image-rendering: pixelated; display: block; }
   }
   async function startLive() {
     rebuild(); render(); setLive(false, "connecting");
+    X25519_OK = OC ? await OC.x25519Supported().catch(() => false) : false;
+    await loadKeys().catch(() => {});
+    renderKeyUI();
+    if (!KEYS.length) showKeyPanel(true);
     try { await loadSessions(); await pollOverview(); await poll(); } catch (e) { setLive(false, "noBackend"); notice("backendErr", e.message); }
     schedulePoll(); scheduleSessions(); scheduleOverview();
     document.addEventListener("visibilitychange", () => {
@@ -828,6 +1523,19 @@ svg.sprite { image-rendering: pixelated; display: block; }
       else { poll().catch(() => {}).finally(schedulePoll); scheduleSessions(); pollOverview().catch(() => {}).finally(scheduleOverview); }
     });
   }
+
+  // 金鑰面板
+  $("#keyBtn").addEventListener("click", () => showKeyPanel($("#keyPanel").hidden));
+  $("#keyClose").addEventListener("click", () => showKeyPanel(false));
+  function submitKey() {
+    const inp = $("#keyInput"), v = inp.value;
+    inp.value = ""; // 不管成功或失敗都清掉，私鑰不留在輸入框
+    addKey(v, $("#keyRemember").checked).catch(() => keyMsg(T.keyBadFormat, true));
+  }
+  $("#keyAdd").addEventListener("click", submitKey);
+  $("#keyInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); submitKey(); } });
+  $("#keyClear").addEventListener("click", clearKeys);
+  $("#keyList").addEventListener("click", e => { const b = e.target.closest("[data-rmkey]"); if (b) removeKey(b.dataset.rmkey); });
 
   // ---------- 示範模式 ----------
   function demoScript() {
@@ -910,8 +1618,8 @@ svg.sprite { image-rendering: pixelated; display: block; }
   }
 
   function startDemo() {
-    setLive(true, "demo"); notice("demoNotice");
-    const demoOverview = () => { OVERVIEW = [{ session: "demo", title: T.demoSession, last_ts: lastTs(), ended: 0, events: EVENTS.map(e => Object.assign({ cwd: "/demo/vending", client: "claude-desktop" }, e)) }]; };
+    setLive(true, "demo"); notice("demoNotice"); $("#keyBtn").hidden = true;
+    const demoOverview = () => { OVERVIEW = [{ sid: "demo", title: T.demoSession, last_ts: lastTs(), n: EVENTS.length, ended: false, undec: 0, total: EVENTS.length, roundDispatch: roundDispatchOf(EVENTS), events: EVENTS.map(e => Object.assign({ cwd: "/demo/vending", client: "claude-desktop" }, e)) }]; };
     const baseRender = render;
     render = function () { if (view === "overview") demoOverview(); baseRender(); };
     $("#sessionSel").innerHTML = `<option>${T.demoSession}</option>`;

@@ -20,3 +20,30 @@ fallthrough = true
 # 兩個密碼用 secret 設定，不寫在這裡：
 #   INGEST_TOKEN  hooks 送事件用
 #   VIEW_TOKEN    打開監控畫面用
+
+[vars]
+# 以下變數只能在這裡設：在 Cloudflare 後台設的值每次部署會被清掉。
+# 數值一律只接受正整數（例如 "30"）；格式不對時 RETENTION_DAYS 視為永久、DAILY_* 用預設值
+# （"30d"、"1.5"、"1e5"、負數、0、空字串、非數字都算格式不對）。
+#
+# RETENTION_DAYS：事件保留天數。預設不設 = 永久保留（不刪任何東西）。
+# 設成正整數時，每次 ingest 後（同一個 DO 實例每 10 分鐘最多一次）刪掉 ts 早於「現在 − 天數」的事件，
+# 並修正對話列表。要啟用時把下一行取消註解：
+# RETENTION_DAYS = "30"
+#
+# DAILY_MAX_EVENTS / DAILY_MAX_BYTES：每個伺服器 UTC 日最多收多少筆事件、多少 blob 字元（base64url 字元數）。
+# 超過時整包回 429、一筆都不存（429 不寫任何資料庫列）。監控畫面會顯示今天的用量和上限。
+#
+# 預設值依 Cloudflare 免費方案算（2026-12 查 cloudflare-docs：durable-objects/platform/pricing、limits，
+# workers/platform/limits；每日額度在 00:00 UTC 重置，超過時該類操作直接報錯）：
+#   - Durable Objects SQLite 每天寫入 100,000 列（刪除也算寫入；有索引的欄位每次寫入至少多 1 列）。
+#     本機實測（office/test/worker_test.mjs [11]）每筆事件寫 6~8 列（events_v2 + 2 個索引 + sqlite_sequence
+#     + 對話表 upsert 含 last_ts 索引 + 每日用量），開 RETENTION_DAYS 時之後刪一筆再約 1 列（保守算 3 列）。
+#     5,000 筆 × (8 + 3) = 55,000 列 ≈ 免費額度 55%，留空間給對話表修正和其他寫入。
+#   - Workers / Durable Objects 每天各 100,000 個請求：hook 每次送事件算 1 個，監控畫面輪詢也算
+#     （開著一個分頁一天約 1.4 萬~4.3 萬次）。5,000 筆最多 5,000 次送事件，留得下 1~2 個分頁的輪詢。
+#   - 帳號總儲存 5 GB：每天最多 25,000,000 字元（約 25 MB）→ 約 200 天才會寫滿。
+#     永久保留（不設 RETENTION_DAYS）遲早會寫滿 5 GB，寫滿後新事件一律寫入失敗（503）；請設 RETENTION_DAYS。
+# 付費方案可以自行調高。單筆 blob 上限 32800 字元。
+DAILY_MAX_EVENTS = "5000"
+DAILY_MAX_BYTES = "25000000"
